@@ -1,0 +1,194 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>F1 / G2 · 开箱实验台</title>
+<style>
+:root{color-scheme:dark;--bg:#111619;--panel:#1b2327;--edge:#344146;--text:#ecf2ef;--soft:#aab9b8;--mint:#7fe4bd;--warn:#f5b278}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px "Inter","Microsoft YaHei",sans-serif}main{max-width:1240px;padding:38px clamp(18px,4vw,64px);margin:auto}header,.line{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}header{padding-bottom:24px;border-bottom:1px solid var(--edge)}h1{font-size:30px;margin:0}h2{font-size:17px;margin:0 0 18px}.sub,small,th{color:var(--soft)}select{padding:9px;color:var(--text);background:var(--panel);border:1px solid var(--edge);border-radius:5px;max-width:100%}.metrics{display:grid;grid-template-columns:repeat(4,1fr);margin:22px 0;padding:22px 0;border-bottom:1px solid var(--edge)}strong{display:block;font:500 32px "IBM Plex Mono",Consolas,monospace;margin-top:8px}.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:16px}.panel{background:var(--panel);border:1px solid var(--edge);border-radius:9px;padding:20px;min-width:0}.wide{margin-top:16px}.flap{margin:13px 0}.flap .line{font-size:14px}.meter{height:4px;background:#344044;margin:8px 0 2px;border-radius:3px}.meter i{display:block;height:4px;background:var(--mint)}.num,td{font-variant-numeric:tabular-nums}.good{color:var(--mint)}.warn{color:var(--warn)}canvas{width:100%;height:202px;background:#141c20;border-radius:4px}.table{overflow:auto;max-height:320px}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:10px;border-bottom:1px solid var(--edge);white-space:nowrap}th{font-weight:400}#notice{margin:12px 0;min-height:1em}#tips{font:14px Consolas,monospace;color:var(--soft);line-height:1.7}.legend{margin:8px 0;font-size:12px;color:var(--soft)}@media(max-width:760px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:1fr 1fr;gap:20px}main{padding-top:22px}}
+
+.watch{display:grid;grid-template-columns:2.15fr 1fr;gap:24px;align-items:center}
+figure{margin:0;min-width:0}figcaption{padding-top:7px;color:var(--soft);font-size:13px}
+.screen{position:relative;display:grid;place-items:center;background:#101619;overflow:hidden;border-radius:5px;aspect-ratio:16/9}
+.screen img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+.screen img[hidden], [hidden]{display:none!important}.empty{font-size:13px;color:var(--soft)}
+.sensors{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:18px}
+.sensors .screen{aspect-ratio:16/11}.watch aside{align-self:start}
+#review{display:flex;align-items:center;gap:12px;margin-top:15px}
+#review button{border:1px solid var(--edge);border-radius:4px;background:#273439;color:var(--text);padding:8px 14px;cursor:pointer}
+#seek{flex:1;min-width:75px;accent-color:var(--mint)}
+@media(max-width:760px){.watch{grid-template-columns:1fr}.sensors{gap:5px}.panel{padding:12px}#review{flex-wrap:wrap}}
+
+.meter{position:relative;height:8px;background:#303e44;border-radius:4px}
+.meter .current{display:block;background:var(--mint);height:100%;border-radius:4px}
+.meter .peak{position:absolute;top:-3px;height:14px;width:3px;background:#ffbc70;transform:translateX(-50%);border-radius:2px}
+.bar-key{font-size:12px;color:var(--soft);margin-bottom:14px}.bar-key b{color:var(--mint)}.bar-key em{font-style:normal;color:#ffbc70}.safety{margin-top:16px;padding:10px 12px;border:1px solid var(--edge);border-radius:5px}.safety.good{color:var(--mint)}.safety.warn{color:var(--warn)}
+</style><main><header><h1>F1 / G2 双臂开箱实验台</h1><label title="选择回放记录和下一次仿真的箱型">试验纸箱 <select id="carton">
+<option value="rebound">F5 分段回弹纸箱 (400×300×300)</option>
+<option value="original">F5 原版弹簧纸箱 (400×300×300)</option>
+<option value="f4_rebound">F4 分段回弹纸箱 (400×300×200)</option>
+<option value="f4_original">F4 原版弹簧纸箱 (400×300×200)</option>
+<option value="f2s_rebound">F2S 分段回弹纸箱 (200×200×150)</option>
+<option value="f2s_original">F2S 原版弹簧纸箱 (200×200×150)</option>
+</select></label><label>运行记录 <select id="runs"><option value="">跟随最新运行</option></select></label></header>
+<div id="notice" role="status" class="sub">正在连接本地监控服务…</div>
+<section class="metrics"><div><small>已完成回合</small><strong id="episodes">—</strong></div><div><small>回合成功率</small><strong id="rate">—</strong></div><div><small>本回合达标箱盖</small><strong id="count">—</strong></div><div><small>仿真时间</small><strong id="sim">—</strong></div></section>
+<section class="panel">
+  <div class="line"><h2>仿真画面</h2><span id="stamp" class="sub" aria-live="off"></span></div>
+  <div class="watch">
+    <figure class="hero"><div class="screen"><img id="overview" alt="工位全景" hidden><span class="empty">等待画面</span></div><figcaption>工位全景</figcaption></figure>
+    <aside><div class="line"><h2>箱盖状态</h2><small id="threshold"></small></div><div class="bar-key"><b>━ 当前角度</b>　<em>│ 截至此刻的最大值</em>　0–165°</div><div id="flaps"></div><div id="safety" class="safety">机器人本体安全检测：等待数据</div></aside>
+  </div>
+  <div class="sensors">
+    <figure><div class="screen"><img id="head" alt="头部前视 RGB-D" hidden><span class="empty">等待画面</span></div><figcaption>头部前视 RGB-D</figcaption></figure>
+    <figure><div class="screen"><img id="left" alt="左腕 RGB-D" hidden><span class="empty">等待画面</span></div><figcaption>左腕相机 RGB-D</figcaption></figure>
+    <figure><div class="screen"><img id="right" alt="右腕 RGB-D" hidden><span class="empty">等待画面</span></div><figcaption>右腕相机 RGB-D</figcaption></figure>
+  </div>
+  <div id="review" hidden><label>画面回放 <select id="reviewEpisode" aria-label="选择回放回合"></select></label>
+    <button id="play" type="button">播放</button><input type="range" id="seek" aria-label="画面时间轴" min="0" max="0" value="0"></div>
+</section>
+<section class="panel wide"><div class="line"><h2>回合记录</h2><small id="policy"></small></div><div class="table"><table><thead><tr><th>回合</th><th>ΔX / ΔY (mm)</th><th>结果</th><th>达标</th><th>前外盖</th><th>后外盖</th><th>左内盖</th><th>右内盖</th><th>最小关节余量</th><th>试探 / 可达性</th></tr></thead><tbody id="history"></tbody></table></div></section></main>
+<script>
+const $=id=>document.getElementById(id), names={OuterFrontFlap:'前外盖',OuterBackFlap:'后外盖',InnerLeftFlap:'左内盖',InnerRightFlap:'右内盖'},keys=Object.keys(names),stages={verify:'验收保持',attempt:'试抬',settle:'撤手稳定',observe:'观察回弹',support:'恢复支撑',preflight:'运动预检',reachability:'可达性',retry:'重新切入',transfer:'换手保持前盖',above:'移至箱口上方',out:'向外撤离',inside:'切入箱口',hold:'保持外盖',raise:'抬手',align:'对位',lower:'下降',approach:'接近',insert:'切入',hook:'钩住盖边',lift:'抬起',sweep:'翻盖',clear:'撤回',reset:'复位',release:'松手',outer:'外盖',...names};
+function phase(s){return (s||'').split('.').map(v=>stages[v]||v).join(' / ')}
+const probeLabels={stable:'撤手后稳定',returning:'回弹',unknown:'状态未确认',not_open:'未达到试探开度',following:'试抬有跟随',unconfirmed:'试抬未确认',visible:'视觉已读',no_clear_route:'未找到满足净空的路径',passed:'相机路径通过',lifted:'重新抬起'};
+function diagnosis(s){
+  const r=s.reach_failure;
+  if(r) return (r.side==='l'?'左臂':'右臂')+' · '+(r.reason==='outside_wrist_span'?'目标超过臂展':r.reason==='gripper_limit'?'夹爪超限':'限位内 IK 未通过')+' · '+phase(r.phase);
+  if(s.policy_failure) return s.policy_failure;
+  const bad=Object.entries(s.bad_contacts||{});
+  if(bad.length) return bad.map(([flap,[link,tick]])=>names[flap]+' · '+link+' @ '+tick).join(' / ');
+  const e=s.attempts?.at(-1);
+  return e ? names[e.flap]+' · '+(probeLabels[e.result]||e.result) : '';
+}
+function renderFlaps(s,threshold){
+  const angle=v=>v==null?'—':v.toFixed(1)+'°';
+  const renderSafety=s=>{const el=$('safety'),ok=s.safety_ok!==false&&!s.robot_collisions?.length;el.className='safety '+(ok?'good':'warn');const lock=s.locked_joint_max_error_deg==null?'':` · 躯干锁定误差 ${s.locked_joint_max_error_deg.toFixed(3)}°`;el.textContent=(ok?'机器人本体安全检测：未发现双臂碰撞':`机器人本体碰撞：${s.robot_collisions?.length||0} 次`)+lock};
+  $('threshold').textContent='达标角度 '+threshold+'°';
+  const percent=v=>Math.max(0,Math.min(100,100*v/165))+'%';
+  const reboundText={fast:'快速回扣',slow:'慢速回弹',hold:'稳定开启分支',rest:'原位'};
+  $('flaps').replaceChildren(...keys.map(k=>{
+    const v=s.angles?.[k],peak=s.peaks?.[k],bad=s.invalid?.includes(k);
+    const row=document.createElement('div');row.className='flap';
+    row.innerHTML='<div class="line"><b></b><span class="num"></span></div><div class="meter"><i class="current"></i><i class="peak"></i></div><small></small>';
+    row.querySelector('b').textContent=names[k];
+    row.querySelector('.num').textContent='当前 '+angle(v)+'　峰值 '+angle(peak);
+    row.querySelector('.current').style.width=percent(v??0);
+    const marker=row.querySelector('.peak');marker.hidden=peak==null;marker.style.left=percent(peak??0);
+    const note=row.querySelector('small'), ok=s.qualified?.[k];
+    note.className=bad?'warn':ok?'good':'';
+    note.textContent=[bad?'检测到非夹爪接触':ok?'本回合已达标':s.contacts?.[k]?'夹爪接触中':'',reboundText[s.rebound?.[k]]].filter(Boolean).join(' · ');
+    return row;
+  }));
+  $('count').textContent=s.qualified?Object.keys(s.qualified).length+' / 4':'—';
+  $('sim').textContent=s.sim_s==null?'—':s.sim_s.toFixed(1)+' s';
+  renderSafety(s);
+}
+const cameras = ['overview','head','left','right'];
+let videoRun='', videoState=null, frames=[], frameKey='', generation=0, playEpoch=0, playing=false, loadingIndex='', indexEpoch=0;
+function stopPlayback(){playEpoch++;playing=false;$('play').textContent='播放'}
+function clearImages(message){
+  generation++;frameKey='';
+  for(const cam of cameras){
+    const img=$(cam); img.hidden=true;img.removeAttribute('src');
+    const label=img.nextElementSibling;label.hidden=false;label.textContent=message;
+  }
+  $('stamp').textContent='';
+}
+async function showFrame(f, live){
+  if(!f)return;
+  const base='/frames/'+encodeURIComponent(videoRun)+'/'+f.episode+'/'+f.step+'-';
+  if(frameKey===base)return;
+  frameKey=base;const epoch=++generation;
+  try{
+    const tiles=await Promise.all(cameras.map(async cam=>{
+      const img=new Image();img.src=base+cam+'.jpg';await img.decode();return img;
+    }));
+    if(epoch!==generation)return;
+    cameras.forEach((cam,i)=>{
+      const img=$(cam);img.src=tiles[i].src;img.hidden=false;img.nextElementSibling.hidden=true;
+    });
+    if(f.angles)renderFlaps(f,videoState.threshold);
+    else renderFlaps({sim_s:f.sim_s},videoState.threshold);
+    $('stamp').textContent=(live?'实时':'回放')+' · 第 '+f.episode+' 回合 · '+f.sim_s.toFixed(2)+' s · '+phase(f.phase);
+  }catch(e){if(epoch===generation){clearImages('画面读取失败');stopPlayback()}}
+}
+async function loadReview(run,episode){
+  const key=run+'/'+episode;
+  if(loadingIndex===key)return;
+  loadingIndex=key;const epoch=++indexEpoch;stopPlayback();frames=[];clearImages('读取回放…');
+  try{
+    const r=await fetch('/frames/'+key+'/index',{cache:'no-store'});
+    if(!r.ok)throw Error(r.status);const result=await r.json();
+    if(epoch!==indexEpoch)return;
+    frames=result;$('seek').max=Math.max(0,frames.length-1);$('seek').value=0;
+    if(!frames.length){clearImages('本回合没有画面');return}
+    await showFrame(frames[0],false);
+  }catch(e){if(epoch===indexEpoch)clearImages('本回合没有可用画面')}
+}
+function updateVideo(s){
+  if(videoRun!==(s?.run||'')){
+    videoRun=s?.run||'';indexEpoch++;loadingIndex='';stopPlayback();frames=[];clearImages('等待画面');
+  }
+  videoState=s;
+  if(!s?.frame){
+    if(frameKey)clearImages('等待画面');
+    $('review').hidden=true;
+    const msg=s?.status==='error'?'运行中断，尚无画面':s?.camera_hz===0?'本次运行关闭了相机':s?.status==='finished'?'该历史运行未录制画面':'等待 Isaac Sim 首帧';
+    for(const c of cameras)if($(c).hidden)$(c).nextElementSibling.textContent=msg;
+    return;
+  }
+  const ended=['finished','error'].includes(s.status);
+  $('review').hidden=!ended;
+  if(!ended){showFrame(s.frame,true);return}
+  const select=$('reviewEpisode');
+  if(select.dataset.run!==videoRun || select.options.length!==s.frame.episode){
+    select.dataset.run=videoRun;
+    select.replaceChildren(...Array.from({length:s.frame.episode},(_,i)=>new Option('第 '+(i+1)+' 回合',String(i+1))));
+    select.value=String(s.frame.episode);
+  }
+  loadReview(videoRun,select.value);
+}
+$('reviewEpisode').onchange=()=>loadReview(videoRun,$('reviewEpisode').value);
+$('seek').oninput=()=>{stopPlayback();showFrame(frames[Number($('seek').value)],false)};
+$('play').onclick=async()=>{
+  if(playing){stopPlayback();return} if(frames.length<2)return;
+  playing=true;$('play').textContent='暂停';
+  const epoch=++playEpoch;
+  let pos=Number($('seek').value);if(pos>=frames.length-1)pos=0;
+  while(playing&&playEpoch===epoch&&pos<frames.length){
+    $('seek').value=pos;await showFrame(frames[pos],false);pos++;
+    if(pos<frames.length)await new Promise(r=>setTimeout(r,Math.max(30,1000*(frames[pos].sim_s-frames[pos-1].sim_s))));
+  }
+  if(playEpoch===epoch)stopPlayback();
+};
+let prev='',busy=false, cartonReady=false, saving=false;
+$('carton').onchange=async()=>{
+  const box=$('carton');box.disabled=true;saving=true;
+  try{
+    const response=await fetch('/api/carton',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({carton:box.value})});
+    if(!response.ok)throw Error(response.status);
+    $('runs').replaceChildren(new Option('跟随最新运行',''));prev='';updateVideo(null);
+  }catch(e){cartonReady=false;$('notice').textContent='箱型保存失败，请重试';}
+  finally{saving=false;box.disabled=false;refresh()}
+};
+async function refresh(){if(busy||saving)return;busy=true;try{
+const chosen=$('runs').value,selector=$('carton'),box=selector.value;
+const resp=await fetch('/api/state?run='+encodeURIComponent(chosen)+(cartonReady?'&carton='+encodeURIComponent(box):''),{cache:'no-store'});
+if(resp.status===400)cartonReady=false;
+if(!resp.ok)throw Error(resp.status);
+const {runs,state:s,carton,models}=await resp.json();
+if(saving||box!==selector.value||chosen!==$('runs').value)return;
+const entries=Object.entries(models);
+if(entries.length!==selector.options.length||entries.some(([value,label],i)=>selector.options[i].value!==value||selector.options[i].text!==label)){
+  selector.replaceChildren(...entries.map(([value,label])=>new Option(label,value)));
+}
+selector.value=carton;
+cartonReady=true;
+if(prev!==runs.join()){prev=runs.join();$('runs').replaceChildren(new Option('跟随最新运行',''),...runs.map(v=>new Option(v,v)));$('runs').value=chosen}
+if(!s){$('notice').textContent='此箱型还没有运行记录 · 下次启动 run_cap.py 将使用所选箱型';updateVideo(null);renderFlaps({},85);$('episodes').textContent=$('rate').textContent='—';$('history').replaceChildren();$('policy').textContent='';return}
+const h=s.history||[],angle=v=>v==null?'—':v.toFixed(1)+'°',status={starting:'正在启动 Isaac Sim',running:'运行中',finished:'已结束',error:'运行异常'};const stale=['starting','running'].includes(s.status)&&Date.now()/1000-s.updated>30;
+$('notice').textContent=[s.mode==='train'?'参数训练':'固定策略评估',status[s.status],s.episode?'第 '+s.episode+' 回合':'',phase(s.phase),diagnosis(s),stale?'等待新的仿真数据':'',s.error||''].filter(Boolean).join('　·　');
+$('episodes').textContent=h.length+' / '+s.total;$('rate').textContent=h.length?Math.round(100*h.filter(x=>x.success).length/h.length)+'%':'—';
+if(!s.frame)renderFlaps(s,s.threshold);updateVideo(s);
+
+$('policy').textContent=s.params?'躯干 '+s.params.lean+'°　切入偏移 '+Math.round(s.params.depth*1000)+' mm':'';
+$('history').replaceChildren(...[...h].reverse().map(v=>{let tr=document.createElement('tr');const offset=v.box_offset_m?.slice(0,2).map(m=>(m*1000).toFixed(2)).join(' / ')||'—';for(const x of [v.episode,offset,v.success?'成功':'未达标',v.count+' / 4',...keys.map(k=>angle(v.peaks[k])),v.min_joint_margin_deg==null?'—':(Math.abs(v.min_joint_margin_deg)<.0005?'≈0':v.min_joint_margin_deg.toFixed(3))+'°'+(v.joint_margin_ok?'':' · 未达 '+v.joint_margin_threshold_deg+'°'),diagnosis(v)||'—']){let td=tr.insertCell();td.textContent=x}return tr}));}catch(e){$('notice').textContent='监控连接中断 · 正在重连'}finally{busy=false}}
+$('runs').onchange=refresh;refresh();setInterval(refresh,200);
+</script></html>
+

@@ -1,0 +1,149 @@
+{
+  "model": "CartonSegNet",
+  "shape": [
+    1,
+    6,
+    160,
+    256
+  ],
+  "output": "foreground logits",
+  "opset": 17,
+  "channels": [
+    "R/255",
+    "G/255",
+    "B/255",
+    "depth_m/2",
+    "clip(height_m/0.5,-0.5,1.5)",
+    "abs(n_z)"
+  ],
+  "invalid_geometry": 0,
+  "threshold_probability": 0.5,
+  "parameters": 99721,
+  "bytes": 404734,
+  "seed": 127,
+  "epochs": 55,
+  "batch": 24,
+  "train_frames": 1188,
+  "training_seconds": 428.61984569999913,
+  "device": "NVIDIA GeForce RTX 3090",
+  "torch_version": "2.8.0+cu128",
+  "loss": "BCE + soft Dice",
+  "final_loss": 0.017376180738210678,
+  "validation": {
+    "blue_carton_wood_table": {
+      "frames": 99,
+      "all": {
+        "foreground_iou": 0.9767870903015137,
+        "background_iou": 0.9916404485702515,
+        "miou": 0.9842137694358826
+      },
+      "valid_depth": {
+        "foreground_iou": 0.9769330620765686,
+        "background_iou": 0.9917576909065247,
+        "miou": 0.9843453764915466
+      }
+    },
+    "standard": {
+      "frames": 99,
+      "all": {
+        "foreground_iou": 0.9901507496833801,
+        "background_iou": 0.9973651170730591,
+        "miou": 0.993757963180542
+      },
+      "valid_depth": {
+        "foreground_iou": 0.9931310415267944,
+        "background_iou": 0.9980018734931946,
+        "miou": 0.9955664873123169
+      }
+    },
+    "white_carton_brown_table": {
+      "frames": 99,
+      "all": {
+        "foreground_iou": 0.9732193350791931,
+        "background_iou": 0.9905839562416077,
+        "miou": 0.9819016456604004
+      },
+      "valid_depth": {
+        "foreground_iou": 0.9783344864845276,
+        "background_iou": 0.9914326071739197,
+        "miou": 0.9848835468292236
+      }
+    }
+  },
+  "sha256": "797b67f2f6dffe93dbafd83fea09c719ba73a928848c64b27bb225589ff9ca97",
+  "onnxruntime": "1.26.0",
+  "provider": "CPUExecutionProvider",
+  "inference": {
+    "mean_ms": 2.7546967999999996,
+    "median_ms": 2.6959,
+    "p95_ms": 3.4646499999999993,
+    "frames": 250
+  },
+  "max_logit_error": 3.5762786865234375e-05,
+  "comparison_frames": 25,
+  "validation_onnx": {
+    "blue_carton_wood_table": {
+      "frames": 99,
+      "all": {
+        "foreground_iou": 0.97678502333624,
+        "background_iou": 0.9916398456576634,
+        "miou": 0.9842124344969516
+      },
+      "valid_depth": {
+        "foreground_iou": 0.9769349522440077,
+        "background_iou": 0.9917584877925254,
+        "miou": 0.9843467200182665
+      }
+    },
+    "standard": {
+      "frames": 99,
+      "all": {
+        "foreground_iou": 0.9901122170088523,
+        "background_iou": 0.9973548736453085,
+        "miou": 0.9937335453270804
+      },
+      "valid_depth": {
+        "foreground_iou": 0.9930903354592261,
+        "background_iou": 0.9979900566731659,
+        "miou": 0.995540196066196
+      }
+    },
+    "white_carton_brown_table": {
+      "frames": 99,
+      "all": {
+        "foreground_iou": 0.9731144985129513,
+        "background_iou": 0.9905485025944702,
+        "miou": 0.9818315005537108
+      },
+      "valid_depth": {
+        "foreground_iou": 0.9782164078738232,
+        "background_iou": 0.9913872715235066,
+        "miou": 0.9848018396986649
+      }
+    }
+  },
+  "ransac": {
+    "scenes": 495,
+    "fallbacks": 0,
+    "median_error_mm": 0.001661897971239057,
+    "max_error_mm": 0.014704653010899627
+  },
+  "rgb_ablation": {
+    "channel_swap": {
+      "foreground_iou": 0.9791236290455364,
+      "background_iou": 0.9932121177704882,
+      "miou": 0.9861678734080124
+    },
+    "grayscale": {
+      "foreground_iou": 0.9792378570295303,
+      "background_iou": 0.9932493341994647,
+      "miou": 0.9862435956144975
+    },
+    "constant_gray": {
+      "foreground_iou": 0.9719434792741625,
+      "background_iou": 0.9908514168774741,
+      "miou": 0.9813974480758183
+    }
+  },
+  "ablation_frames": 297
+}

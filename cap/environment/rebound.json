@@ -1,0 +1,8 @@
+{
+  "fastBelowDeg": 90,
+  "slowBelowDeg": 140,
+  "fastDegPerSec": 48,
+  "slowDegPerSec": 12,
+  "holdDeg": 150,
+  "holdProbability": 0.5
+}

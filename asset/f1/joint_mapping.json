@@ -1,0 +1,862 @@
+{
+  "arms": "ROKAE AR10-10/0.8L + AR10-10/0.8R",
+  "payload_kg": 10,
+  "reach_mm": 815,
+  "gripper": "DH-Robotics PGC-300-80-W-S",
+  "nominal_rail_stroke_m": 0.08,
+  "gripper_strokes_m": {
+    "L": 0.08,
+    "R": 0.05370354706931273
+  },
+  "gripper_min_pad_gap_mm": {
+    "L": 0.009993840604825138,
+    "R": 26.30646353509858
+  },
+  "right_gripper_hardware_stop": "Option B: flush mount, R_U bolt block stops on R_D bridge at ~26.7 mm pad gap",
+  "right_bridge_clearance_m": 5e-05,
+  "gripper_stroke_convention": "Relative stroke is twice the upper limit of the primary D jaw in metres",
+  "tool_frame": "Closed distal datum, link7 +X blade insertion, +Y jaw stroke, +Z flange. Identity rotation.",
+  "tool_rotation_in_wrist": [
+    [
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      1.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "primary_joints": [
+    "L_D_Claw_Joint",
+    "R_D_Claw_Joint"
+  ],
+  "right_lower_simulated_spacer_m": 0.0,
+  "units": "SI (rad, m, s, N, Nm) unless named otherwise",
+  "joints": {
+    "body_joint_1": {
+      "type": "revolute",
+      "usd_name": "body_joint_1",
+      "axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "limits": {
+        "lower": -0.628319,
+        "upper": 0.0,
+        "effort": 550.0,
+        "velocity": 1.152
+      }
+    },
+    "body_joint_2": {
+      "type": "revolute",
+      "usd_name": "body_joint_2",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "limits": {
+        "lower": -1.640609497,
+        "upper": 0.0,
+        "effort": 550.0,
+        "velocity": 1.152
+      }
+    },
+    "body_joint_3": {
+      "type": "revolute",
+      "usd_name": "body_joint_3",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "limits": {
+        "lower": -0.087266463,
+        "upper": 1.535889742,
+        "effort": 450.0,
+        "velocity": 1.152
+      }
+    },
+    "body_joint_4": {
+      "type": "revolute",
+      "usd_name": "body_joint_4",
+      "axis": [
+        -0.999657324975558,
+        0.0,
+        -0.0261769483078491
+      ],
+      "limits": {
+        "lower": -0.34906585,
+        "upper": 0.34906585,
+        "effort": 450.0,
+        "velocity": 1.152
+      }
+    },
+    "body_joint_5": {
+      "type": "revolute",
+      "usd_name": "body_joint_5",
+      "axis": [
+        0.0261769483078491,
+        0.0,
+        -0.999657324975558
+      ],
+      "limits": {
+        "lower": -2.879793266,
+        "upper": 2.879793266,
+        "effort": 450.0,
+        "velocity": 1.152
+      }
+    },
+    "head_joint_1": {
+      "type": "revolute",
+      "usd_name": "head_joint_1",
+      "axis": [
+        -0.0261769483079736,
+        0.0,
+        0.999657324975555
+      ],
+      "limits": {
+        "lower": -0.785398163,
+        "upper": 0.785398163,
+        "effort": 3.3,
+        "velocity": 6.283
+      }
+    },
+    "head_joint_2": {
+      "type": "revolute",
+      "usd_name": "head_joint_2",
+      "axis": [
+        0.00177052825735174,
+        -0.999998431538855,
+        4.63629139259127e-05
+      ],
+      "limits": {
+        "lower": -0.488692191,
+        "upper": 0.488692191,
+        "effort": 3.3,
+        "velocity": 6.283
+      }
+    },
+    "head_joint_3": {
+      "type": "revolute",
+      "usd_name": "head_joint_3",
+      "axis": [
+        0.999655757051882,
+        0.00177113518113916,
+        0.0261769072504464
+      ],
+      "limits": {
+        "lower": -0.261799388,
+        "upper": 0.261799388,
+        "effort": 3.3,
+        "velocity": 6.283
+      }
+    },
+    "AR10-10_08L-W4C1C15_joint_1": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08L_W4C1C15_joint_1",
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "limits": {
+        "effort": 204.0,
+        "lower": -6.2832,
+        "upper": 6.2832,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08L-W4C1C15_joint_2": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08L_W4C1C15_joint_2",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "limits": {
+        "effort": 204.0,
+        "lower": -2.1817,
+        "upper": 2.1817,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08L-W4C1C15_joint_3": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08L_W4C1C15_joint_3",
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "limits": {
+        "effort": 113.0,
+        "lower": -3.1067,
+        "upper": 3.1067,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08L-W4C1C15_joint_4": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08L_W4C1C15_joint_4",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "limits": {
+        "effort": 113.0,
+        "lower": -1.6755,
+        "upper": 2.4435,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08L-W4C1C15_joint_5": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08L_W4C1C15_joint_5",
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "limits": {
+        "effort": 70.0,
+        "lower": -3.1067,
+        "upper": 3.1067,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08L-W4C1C15_joint_6": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08L_W4C1C15_joint_6",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "limits": {
+        "effort": 70.0,
+        "lower": -1.0472,
+        "upper": 1.0472,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08L-W4C1C15_joint_7": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08L_W4C1C15_joint_7",
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "limits": {
+        "effort": 70.0,
+        "lower": -1.5708,
+        "upper": 1.5708,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08R-W4C1C15_joint_1": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08R_W4C1C15_joint_1",
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "limits": {
+        "effort": 204.0,
+        "lower": -6.2832,
+        "upper": 6.2832,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08R-W4C1C15_joint_2": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08R_W4C1C15_joint_2",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "limits": {
+        "effort": 204.0,
+        "lower": -2.1817,
+        "upper": 2.1817,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08R-W4C1C15_joint_3": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08R_W4C1C15_joint_3",
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "limits": {
+        "effort": 113.0,
+        "lower": -3.1067,
+        "upper": 3.1067,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08R-W4C1C15_joint_4": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08R_W4C1C15_joint_4",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "limits": {
+        "effort": 113.0,
+        "lower": -1.6755,
+        "upper": 2.4435,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08R-W4C1C15_joint_5": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08R_W4C1C15_joint_5",
+      "axis": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "limits": {
+        "effort": 70.0,
+        "lower": -3.1067,
+        "upper": 3.1067,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08R-W4C1C15_joint_6": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08R_W4C1C15_joint_6",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "limits": {
+        "effort": 70.0,
+        "lower": -1.0472,
+        "upper": 1.0472,
+        "velocity": 3.141592653589793
+      }
+    },
+    "AR10-10_08R-W4C1C15_joint_7": {
+      "type": "revolute",
+      "usd_name": "AR10_10_08R_W4C1C15_joint_7",
+      "axis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "limits": {
+        "effort": 70.0,
+        "lower": -1.5708,
+        "upper": 1.5708,
+        "velocity": 3.141592653589793
+      }
+    },
+    "R_D_Claw_Joint": {
+      "type": "prismatic",
+      "usd_name": "R_D_Claw_Joint",
+      "axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "limits": {
+        "lower": 0.0,
+        "upper": 0.026851773534656367,
+        "effort": 100.0,
+        "velocity": 0.075
+      }
+    },
+    "R_U_Claw_Joint": {
+      "type": "prismatic",
+      "usd_name": "R_U_Claw_Joint",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "limits": {
+        "lower": 0.0,
+        "upper": 0.026851773534656367,
+        "effort": 100.0,
+        "velocity": 0.075
+      },
+      "mimic": {
+        "joint": "R_D_Claw_Joint",
+        "multiplier": "1",
+        "offset": "0"
+      }
+    },
+    "L_D_Claw_Joint": {
+      "type": "prismatic",
+      "usd_name": "L_D_Claw_Joint",
+      "axis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "limits": {
+        "lower": 0.0,
+        "upper": 0.04,
+        "effort": 100.0,
+        "velocity": 0.075
+      }
+    },
+    "L_U_Claw_Joint": {
+      "type": "prismatic",
+      "usd_name": "L_U_Claw_Joint",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "limits": {
+        "lower": 0.0,
+        "upper": 0.04,
+        "effort": 100.0,
+        "velocity": 0.075
+      },
+      "mimic": {
+        "joint": "L_D_Claw_Joint",
+        "multiplier": "1",
+        "offset": "0"
+      }
+    }
+  },
+  "hardware_signs_and_zero_offsets_validated": false,
+  "wrist_to_tip": {
+    "L": {
+      "closed": {
+        "contact_gap_mm": 0.009993840604825138,
+        "contact_center_m": [
+          0.052,
+          -0.02550000208429938,
+          0.2525
+        ],
+        "distal_1mm_span_mm": {
+          "D": 3.696970641613201,
+          "U": 10.000001639127905
+        },
+        "blade_section_mm": {
+          "D": 6.000000000000001,
+          "U": 8.747300000000003
+        },
+        "individual_tip_centers_m": {
+          "D": [
+            0.06314999982714653,
+            0.00035348921299029057,
+            0.2525000009238637
+          ],
+          "U": [
+            0.07788359001278877,
+            -0.03050499982416575,
+            0.25249999719857374
+          ]
+        },
+        "wrist_to_tip_m": [
+          0.0783500000834465,
+          -0.02550000208429938,
+          0.2525
+        ]
+      },
+      "open": {
+        "contact_gap_mm": 80.00999384060489,
+        "contact_center_m": [
+          0.052,
+          -0.02550000208429938,
+          0.2525
+        ],
+        "distal_1mm_span_mm": {
+          "D": 3.696970641613201,
+          "U": 10.000001639127913
+        },
+        "blade_section_mm": {
+          "D": 6.0,
+          "U": 8.747299999999996
+        },
+        "individual_tip_centers_m": {
+          "D": [
+            0.06314999982714653,
+            0.040353489212990326,
+            0.2525000009238637
+          ],
+          "U": [
+            0.07788359001278877,
+            -0.07050499982416578,
+            0.25249999719857397
+          ]
+        },
+        "wrist_to_tip_m": [
+          0.0783500000834465,
+          -0.02550000208429938,
+          0.2525
+        ]
+      }
+    },
+    "R": {
+      "closed": {
+        "contact_gap_mm": 26.30646353509858,
+        "contact_center_m": [
+          0.052,
+          0.025499993702396695,
+          0.2525
+        ],
+        "distal_1mm_span_mm": {
+          "D": 4.25642728805542,
+          "U": 10.000001639127731
+        },
+        "blade_section_mm": {
+          "D": 5.999999999999998,
+          "U": 8.747299999999996
+        },
+        "individual_tip_centers_m": {
+          "D": [
+            0.06318637728691101,
+            -0.013781440276264378,
+            0.25250000092022806
+          ],
+          "U": [
+            0.07788323611021042,
+            0.04365322628950985,
+            0.2524950090312279
+          ]
+        },
+        "wrist_to_tip_m": [
+          0.0783500000834465,
+          0.025499993702396695,
+          0.2525
+        ]
+      },
+      "open": {
+        "contact_gap_mm": 80.01001060441138,
+        "contact_center_m": [
+          0.052,
+          0.025499993702396695,
+          0.2525
+        ],
+        "distal_1mm_span_mm": {
+          "D": 4.25642728805542,
+          "U": 10.000001639127731
+        },
+        "blade_section_mm": {
+          "D": 6.0,
+          "U": 8.747299999999996
+        },
+        "individual_tip_centers_m": {
+          "D": [
+            0.06318637728691101,
+            -0.040633213810920776,
+            0.25250000092022806
+          ],
+          "U": [
+            0.07788323611021042,
+            0.07050499982416625,
+            0.2524950090312281
+          ]
+        },
+        "wrist_to_tip_m": [
+          0.0783500000834465,
+          0.025499993702396695,
+          0.2525
+        ]
+      }
+    }
+  },
+  "wrist_mesh_audit": {
+    "L": {
+      "source_triangles": 56938,
+      "housing_bracket_triangles": 29881,
+      "flange_gap_mm": 0.0,
+      "camera_seat_plane_error_mm": 0.00012754339429738026,
+      "flange_registration": [
+        [
+          0.9971605821833875,
+          0.07530453731142571,
+          -4.944419931678146e-32,
+          -0.0009971605755820928
+        ],
+        [
+          -0.07530453731142571,
+          0.9971605821833874,
+          0.0,
+          7.530453681290275e-05
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          -8.007483565108942e-15
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "camera_plate_registration": [
+        [
+          0.9971478593926388,
+          0.075305252739073,
+          -0.005026471782742208,
+          0.00034687847585231427
+        ],
+        [
+          -0.07529420716937799,
+          0.9971585885317272,
+          0.0023519532624211533,
+          -0.00038785500118787564
+        ],
+        [
+          0.005189303943030892,
+          -0.001966780953273961,
+          0.9999846013300749,
+          0.00038239848699073153
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "close_shift_m": 0.033195,
+      "jaw_limit_m": 0.04
+    },
+    "R": {
+      "source_triangles": 58952,
+      "housing_bracket_triangles": 32008,
+      "flange_gap_mm": 0.0,
+      "camera_seat_plane_error_mm": 4.174651943578134e-07,
+      "flange_registration": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "camera_plate_registration": [
+        [
+          0.9857630888319312,
+          0.0811330503327735,
+          -0.14727036647007297,
+          0.0453441581124958
+        ],
+        [
+          -0.0920200820317665,
+          0.9933862704963323,
+          -0.06867329970413333,
+          0.016534152272398198
+        ],
+        [
+          0.14072468582092085,
+          0.08124743524005189,
+          0.9867093883548064,
+          0.011330610884977499
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "close_shift_m": 0.020046773534656368,
+      "jaw_limit_m": 0.026851773534656367,
+      "first_contact_m": 0.04014354706931274
+    }
+  },
+  "wrist_frame": "AR10 link7, +Z flange, +X blades, +/-Y stroke",
+  "body_link_4_inertia_repair_kg_m2": {
+    "ixy_source": -0.12662,
+    "ixy_simulation": -0.012662
+  },
+  "standing_base": {
+    "translation_m": [
+      0.68,
+      -0.385,
+      0.2085016494829334
+    ],
+    "pitch_deg": 1.5,
+    "yaw_deg": 90,
+    "wheel_clearance_m": {
+      "chassis_L_wheel_front_link2": 0.0,
+      "chassis_L_wheel_rear_link2": 1.3339365993458863e-06,
+      "chassis_R_wheel_front_link2": 0.0,
+      "chassis_R_wheel_rear_link2": 1.3339365993458863e-06
+    }
+  },
+  "ready_pose_degrees": {
+    "body_joint_1": -10.0,
+    "body_joint_2": -42.0,
+    "body_joint_3": 35.0,
+    "body_joint_4": 0.0,
+    "body_joint_5": 0.0,
+    "head_joint_1": 0.0,
+    "head_joint_2": -16.599212951709394,
+    "head_joint_3": 0.0,
+    "AR10_10_08L_W4C1C15_joint_1": -81.37328951442801,
+    "AR10_10_08L_W4C1C15_joint_2": 48.38904450469536,
+    "AR10_10_08L_W4C1C15_joint_3": 51.25982052083123,
+    "AR10_10_08L_W4C1C15_joint_4": 123.0851143991804,
+    "AR10_10_08L_W4C1C15_joint_5": 2.0673489427202862,
+    "AR10_10_08L_W4C1C15_joint_6": -50.00014030609979,
+    "AR10_10_08L_W4C1C15_joint_7": -80.00021045913637,
+    "AR10_10_08R_W4C1C15_joint_1": 81.37328825967124,
+    "AR10_10_08R_W4C1C15_joint_2": 48.389043108706154,
+    "AR10_10_08R_W4C1C15_joint_3": -51.25981916900445,
+    "AR10_10_08R_W4C1C15_joint_4": 123.08511525537106,
+    "AR10_10_08R_W4C1C15_joint_5": -2.067352991988763,
+    "AR10_10_08R_W4C1C15_joint_6": -50.00014030609979,
+    "AR10_10_08R_W4C1C15_joint_7": 80.00021045913638
+  },
+  "intrinsics_source": "Intel RealSense nominal depth FOV, aligned stereo RGB-D pinholes",
+  "depth_range_convention": "Optimal hardware range, distinct from simulated near and far clipping",
+  "cameras": {
+    "head_front_rgb": {
+      "model": "Intel RealSense D455",
+      "imageSize": [
+        640,
+        400
+      ],
+      "fov_deg": [
+        87.0,
+        58.0
+      ],
+      "cx": 320.0,
+      "cy": 200.0,
+      "fx": 337.20964008990796,
+      "fy": 360.8095510542847,
+      "distortion": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "clipping_range_m": [
+        0.012,
+        10.0
+      ],
+      "depth_range_m": [
+        0.6,
+        6.0
+      ],
+      "asset": "/F1/Bodies/forehead_camera_Link/head_front_rgb",
+      "workcell": "/UnboxingWorkcellF1/Robot/F1/Bodies/forehead_camera_Link/head_front_rgb",
+      "mount": {
+        "xyz": "0.111374615004094 2.01139007468513E-05 0.119175042259735",
+        "rpy": "0 0.447146984156002 0"
+      }
+    },
+    "hand_left_rgb": {
+      "model": "Intel RealSense D405",
+      "imageSize": [
+        1280,
+        720
+      ],
+      "fov_deg": [
+        87.0,
+        58.0
+      ],
+      "cx": 640.0,
+      "cy": 360.0,
+      "fx": 674.4192801798159,
+      "fy": 649.4571918977125,
+      "distortion": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "clipping_range_m": [
+        0.03,
+        10.0
+      ],
+      "depth_range_m": [
+        0.07,
+        0.5
+      ],
+      "asset": "/F1/Bodies/L_arm_camera_Link/hand_left_rgb",
+      "workcell": "/UnboxingWorkcellF1/Robot/F1/Bodies/L_arm_camera_Link/hand_left_rgb",
+      "mount": {
+        "xyz": "0.00840443774951338 0.0873090918592937 0.251320504574112",
+        "rpy": "3.14159265358978 0.0872664625997181 -0.436332312998608"
+      }
+    },
+    "hand_right_rgb": {
+      "model": "Intel RealSense D405",
+      "imageSize": [
+        1280,
+        720
+      ],
+      "fov_deg": [
+        87.0,
+        58.0
+      ],
+      "cx": 640.0,
+      "cy": 360.0,
+      "fx": 674.4192801798159,
+      "fy": 649.4571918977125,
+      "distortion": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "clipping_range_m": [
+        0.03,
+        10.0
+      ],
+      "depth_range_m": [
+        0.07,
+        0.5
+      ],
+      "asset": "/F1/Bodies/R_arm_camera_Link/hand_right_rgb",
+      "workcell": "/UnboxingWorkcellF1/Robot/F1/Bodies/R_arm_camera_Link/hand_right_rgb",
+      "mount": {
+        "xyz": "0.00840443774921473 -0.0873090918540704 0.251320504570723",
+        "rpy": "3.14159265358578 0.0872664626015796 0.436332312998018"
+      }
+    }
+  }
+}

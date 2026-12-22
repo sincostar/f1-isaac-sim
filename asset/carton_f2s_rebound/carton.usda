@@ -1,0 +1,41 @@
+#usda 1.0
+(
+    defaultPrim = "Carton"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Carton" (
+    prepend apiSchemas = ["OmniScriptingAPI"]
+    prepend references = @../carton_f2s/carton.usd@</Carton>
+)
+{
+    custom float carton:holdDeg = 150
+    custom float carton:holdProbability = 0.5
+    custom float carton:velocityDamping = 0.032
+    uniform asset[] omni:scripting:scripts = [@../carton_rebound/behavior.py@]
+
+    over "Hinges"
+    {
+        over "OuterFrontFlap"
+        {
+            float drive:angular:physics:stiffness = 0
+        }
+
+        over "OuterBackFlap"
+        {
+            float drive:angular:physics:stiffness = 0
+        }
+
+        over "InnerLeftFlap"
+        {
+            float drive:angular:physics:stiffness = 0
+        }
+
+        over "InnerRightFlap"
+        {
+            float drive:angular:physics:stiffness = 0
+        }
+    }
+}
+

@@ -1,0 +1,7 @@
+# Preserve byte-exact snapshots of the controller and scene files.
+* -text
+*.usd binary
+*.png binary
+*.jpg binary
+*.npz binary
+*.onnx binary

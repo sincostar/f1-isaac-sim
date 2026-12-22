@@ -1,0 +1,616 @@
+"""Isaac robot parameter readout, joint locking, inverse kinematics and actuation."""
+import math
+
+import numpy as np
+from pxr import Gf, PhysxSchema, Usd, UsdGeom, UsdPhysics
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
+
+from .profiles import get_profile
+from .interface import RobotParameters, ReachabilityError
+from .clearance import (
+    MARGIN, preflight_margins, flap_panel_box, oriented_box_gaps, oriented_box_overlap, world_boxes,
+)
+
+G2 = get_profile("g2").robot_root
+WRIST_TO_TIP_M = get_profile("g2").wrist_to_tip_m["l"]
+ROWS = np.array([0], dtype=np.int32)
+ARM_LIMIT_AVOIDANCE_DEG = 2.0
+ARM_LIMIT_AVOIDANCE_WEIGHT = 0.20
+ARM_COMMAND_MARGIN_DEG = 5.0
+
+
+class IsaacRobot:
+    @staticmethod
+    def prepare_stage(stage, profile=None):
+        profile = profile or get_profile("g2")
+        articulation = stage.GetPrimAtPath(profile.anchor_joint_path)
+        articulation.GetAttribute("physxArticulation:enabledSelfCollisions").Set(False)
+        for body in stage.GetPrimAtPath(profile.robot_root + "/Bodies").GetChildren():
+            if body.HasAPI(UsdPhysics.RigidBodyAPI):
+                PhysxSchema.PhysxContactReportAPI.Apply(body).CreateThresholdAttr(0)
+
+    def __init__(self, stage, view, torso_pitch, advance, profile=None):
+        self.profile = profile = profile or get_profile("g2")
+        self.tips = profile.wrist_to_tip_m
+        self.tool_rotation = Rotation.from_matrix(profile.tool_rotation_in_wrist)
+        self.tool_offsets = {s: self.tool_rotation.inv().apply(offset) for s, offset in self.tips.items()}
+        self.check_reach = False
+        self.reach_failure = None
+        self.advance = advance
+        self.robot = view.create_articulation_view(profile.base_link_path)
+        if self.robot.count != 1:
+            raise RuntimeError(f"{profile.display_name} articulation missing")
+        self.robot_collisions = []
+        self.safety_stop = False
+        self.robot_min_distance = float("inf")
+        self.names = list(self.robot.shared_metatype.dof_names)
+        self.links = list(self.robot.shared_metatype.link_names)
+        positions = self.robot.get_dof_positions().copy()
+        # Set the chosen torso pitch once, then keep every non-arm/non-gripper
+        # DOF fixed for the entire episode.
+        pitch_index = self.names.index(self.profile.torso_pitch_joint)
+        self.limits = self.robot.get_dof_limits()[0].copy()
+        pitch = profile.default_pitch if torso_pitch is None else torso_pitch
+        if not profile.preserve_ready_pose or pitch != profile.default_pitch:
+            positions[0, pitch_index] = np.clip(math.radians(pitch), *self.limits[pitch_index])
+            self.robot.set_dof_positions(positions, ROWS)
+            self.robot.set_dof_velocities(np.zeros_like(positions), ROWS)
+        self.target = self.robot.get_dof_position_targets().copy()
+        # Only arm and gripper joints may move. Every other robot DOF is
+        # latched to its reset pose and reasserted at every physics step.
+        self.movable = np.array(
+            [profile.is_movable_joint(n) for n in self.names], dtype=bool
+        )
+        self.locked_idx = np.flatnonzero(~self.movable)
+        self.locked_positions = positions[:, self.locked_idx].copy()
+        self.target[:, self.locked_idx] = self.locked_positions
+        self.locked_max_error = 0.0
+        self.arm_limit_observation = None
+        arm_names = {name for side in "lr" for name in profile.arm_joint_names(side)}
+        self.arm_indices = np.flatnonzero([n in arm_names for n in self.names])
+        self.arm_links = {side: [self.links.index(n) for n in profile.arm_link_names(side)] for side in "lr"}
+        self.max_target_step = np.full(len(self.names), 0.062)
+        self.max_target_step[self.arm_indices] = 0.020
+        tuning = profile.drive_tuning
+        if tuning is not None:
+            stiffness = self.robot.get_dof_stiffnesses().copy()
+            damping = self.robot.get_dof_dampings().copy()
+            for i, n in enumerate(self.names):
+                if n in arm_names or "_body_" in n:
+                    stiffness[0, i] *= tuning.multiplier
+                    floor = tuning.arm_damping if n in arm_names else tuning.body_damping
+                    damping[0, i] = max(damping[0, i], floor)
+            locked = self.locked_idx
+            stiffness[0, locked] = np.maximum(stiffness[0, locked], tuning.locked_stiffness)
+            damping[0, locked] = np.maximum(damping[0, locked], tuning.locked_damping)
+            self.robot.set_dof_stiffnesses(stiffness, ROWS)
+            self.robot.set_dof_dampings(damping, ROWS)
+        self.arm = {}
+        self.wrist = {}
+        self.grip = {}
+        self.axes = {}
+        self.pivots = {}
+        for side in ("l", "r"):
+            self.arm[side] = [self.names.index(n) for n in profile.arm_joint_names(side)]
+            self.wrist[side] = self.links.index(profile.wrist_link_name(side))
+            self.grip[side] = next(i for i, n in enumerate(self.names)
+                                   if n.endswith(profile.gripper_primary_joint(side)))
+            self.axes[side], self.pivots[side] = [], []
+            for i in self.arm[side]:
+                joint = UsdPhysics.RevoluteJoint.Get(
+                    stage, profile.robot_root + "/Joints/" + self.names[i]
+                )
+                axis = Gf.Vec3f.Axis("XYZ".index(joint.GetAxisAttr().Get()))
+                self.axes[side].append(
+                    np.array(joint.GetLocalRot1Attr().Get().Transform(axis))
+                )
+                self.pivots[side].append(np.array(joint.GetLocalPos1Attr().Get()))
+        self.envelope_checks = 0
+        self.envelope_overlaps = {}
+        self.bounds_local = {}
+        self.sphere_local = self._collision_spheres(stage)
+
+    def parameters(self):
+        return RobotParameters(
+            joint_names=tuple(self.names),
+            joint_limits_rad=self.limits.copy(),
+            movable_joint_names=tuple(n for n, movable in zip(self.names, self.movable) if movable),
+            wrist_to_tip_m=self.tips["l"],
+            wrist_to_tip_by_side_m=self.tips,
+            gripper_unit=self.profile.gripper_unit,
+        )
+
+    def joint_positions(self):
+        return self.robot.get_dof_positions()[0].copy()
+
+    def initial_pose(self, tick):
+        """Sample the full robot after settling and before the first task action."""
+        pose = self.joint_positions().tolist()
+        root = self.robot.get_root_transforms()[0].tolist()
+        return {
+            "robot": self.profile.display_name,
+            "root_world_position_m": root[:3],
+            "root_world_quaternion_xyzw": root[3:],
+            "physics_step": tick,
+            "units": "radians" if self.profile.gripper_unit == "revolute_deg" else "radians, claw joints in metres",
+            "joint_names": self.names,
+            "positions": pose,
+            "positions_degrees": [None if self.profile.gripper_unit == "prismatic_m" and self.profile.is_gripper_joint(self.names[i])
+                                  else round(math.degrees(v), 6)
+                                  for i, v in enumerate(pose)],
+            "locked_joint_names": [self.names[i] for i in self.locked_idx],
+            "movable_joint_names": [self.names[i] for i in np.flatnonzero(self.movable)],
+            "torso_pitch_degrees": round(
+                math.degrees(pose[self.names.index(self.profile.torso_pitch_joint)]), 6
+            ),
+            "rule": "only arm and gripper joints may move",
+        }
+
+    def contact(self, pair, tick):
+        if all(p.startswith(self.profile.robot_root + "/Bodies/") for p in pair):
+            left = next((p for p in pair if self.profile.side_of_link(p.rsplit("/", 1)[-1]) == "l"), None)
+            right = next((p for p in pair if self.profile.side_of_link(p.rsplit("/", 1)[-1]) == "r"), None)
+            if left and right:
+                event = {
+                    "tick": tick,
+                    "left": left.rsplit("/", 1)[1],
+                    "right": right.rsplit("/", 1)[1],
+                }
+                if event not in self.robot_collisions:
+                    self.robot_collisions.append(event)
+                self.safety_stop = True
+
+    def after_step(self, tick):
+        """Measure distances between left and right arm link origins."""
+        transforms = self.robot.get_link_transforms()[0]
+        left = self.arm_links["l"]
+        right = self.arm_links["r"]
+        if not left or not right:
+            raise RuntimeError("Missing arm links for inter-arm clearance check")
+        distance, i, j = min(
+            (float(np.linalg.norm(transforms[i, :3] - transforms[j, :3])), i, j)
+            for i in left for j in right
+        )
+        self.robot_min_distance = min(self.robot_min_distance, distance)
+        if distance < 0.025:
+            self.robot_collisions.append(
+                {
+                    "tick": tick,
+                    "left": self.links[i],
+                    "right": self.links[j],
+                    "distance_m": round(distance, 4),
+                }
+            )
+            self.safety_stop = True
+        positions = self.robot.get_dof_positions()
+        if self.check_reach:
+            indices = self.arm_indices
+            margins = np.minimum(positions[0, indices] - self.limits[indices, 0],
+                                 self.limits[indices, 1] - positions[0, indices])
+            nearest = int(np.argmin(margins))
+            deg = float(np.degrees(margins[nearest]))
+            if self.arm_limit_observation is None or deg < self.arm_limit_observation["margin_deg"]:
+                self.arm_limit_observation = dict(joint=self.names[indices[nearest]],
+                                                  tick=tick, margin_deg=deg)
+        locked_error = (
+            np.max(
+                np.abs(
+                    positions[:, self.locked_idx]
+                    - self.locked_positions
+                )
+            )
+            if self.locked_idx.size
+            else 0.0
+        )
+        self.locked_max_error = max(self.locked_max_error, float(locked_error))
+
+    def before_step(self):
+        self.target[:, self.locked_idx] = self.locked_positions
+        self.robot.set_dof_position_targets(self.target, ROWS)
+        # Clamp the locked DOFs before each solve. This prevents reaction
+        # forces from moving the torso, head, or wheel joints.
+        if self.locked_idx.size:
+            clamped = self.robot.get_dof_positions().copy()
+            clamped[:, self.locked_idx] = self.locked_positions
+            self.robot.set_dof_positions(clamped, ROWS)
+            velocities = self.robot.get_dof_velocities().copy()
+            velocities[:, self.locked_idx] = 0.0
+            self.robot.set_dof_velocities(velocities, ROWS)
+
+    def telemetry(self):
+        return dict(
+            reach_failure=self.reach_failure,
+            arm_limit_observation=self.arm_limit_observation,
+            robot_collisions=list(self.robot_collisions),
+            envelope_checks=self.envelope_checks,
+            envelope_ok=self.envelope_checks > 0 and not self.envelope_overlaps,
+            envelope_overlaps=list(self.envelope_overlaps.values()),
+            safety_ok=not self.safety_stop,
+            robot_min_distance_m=(
+                None
+                if not np.isfinite(self.robot_min_distance)
+                else round(self.robot_min_distance, 4)
+            ),
+            locked_joint_max_error_deg=round(math.degrees(self.locked_max_error), 4),
+            locked_joint_names=[self.names[i] for i in self.locked_idx],
+            tips={s: np.round(self.pose(s)[0], 3).tolist() for s in self.arm},
+        )
+
+    def pose(self, side):
+        tf = self.robot.get_link_transforms()[0, self.wrist[side]]
+        rot = Rotation.from_quat(tf[3:])
+        return tf[:3] + rot.apply(self.tips[side]), self._tool_orientation(rot)
+
+    def _tool_orientation(self, wrist):
+        return wrist if self.tool_rotation.magnitude() == 0 else wrist * self.tool_rotation
+
+    def _collision_spheres(self, stage):
+        """Build conservative local spheres around the imported collision meshes."""
+        transforms = UsdGeom.XformCache()
+        spheres = {}
+        for side in ("l", "r"):
+            names = self.profile.arm_link_names(side) + self.profile.checked_wrist_attachment_links(side)
+            for name in names:
+                link_index = self.links.index(name)
+                link_prim = stage.GetPrimAtPath(self.profile.robot_root + "/Bodies/" + name)
+                body_from_world = transforms.GetLocalToWorldTransform(link_prim).GetInverse()
+                points = []
+                for prim in Usd.PrimRange(link_prim):
+                    if not prim.IsA(UsdGeom.Mesh) or not prim.HasAPI(UsdPhysics.CollisionAPI):
+                        continue
+                    body_from_mesh = transforms.GetLocalToWorldTransform(prim) * body_from_world
+                    points.extend(body_from_mesh.Transform(Gf.Vec3d(p))
+                                  for p in UsdGeom.Mesh(prim).GetPointsAttr().Get())
+                if not points:
+                    raise RuntimeError(f"No collision mesh for {name}")
+                local = np.asarray(points, dtype=float)
+                lower, upper = local.min(axis=0), local.max(axis=0)
+                center = (lower + upper) / 2
+                radius = float(np.max(np.linalg.norm(local - center, axis=1)))
+                spheres[link_index] = (center, radius)
+                self.bounds_local[link_index] = (center, (upper - lower) / 2)
+        return spheres
+
+    def check_envelopes(self, panels, tick, phase):
+        """Independent acceptance check over every measured physics step."""
+        self.envelope_checks += 1
+        boxes = world_boxes(self.robot.get_link_transforms()[0], self.bounds_local)
+        left = [index for index in boxes if self.profile.side_of_link(self.links[index]) == "l"]
+        right = [index for index in boxes if self.profile.side_of_link(self.links[index]) == "r"]
+        for i in left:
+            for j in right:
+                key = (self.links[i], self.links[j])
+                if key not in self.envelope_overlaps and oriented_box_overlap(boxes[i], boxes[j]):
+                    self.envelope_overlaps[key] = dict(tick=tick, phase=phase, bodies=list(key))
+        for index, box in boxes.items():
+            for name, panel in panels.items():
+                key = (self.links[index], name)
+                if key not in self.envelope_overlaps and oriented_box_overlap(box, panel):
+                    self.envelope_overlaps[key] = dict(tick=tick, phase=phase, bodies=list(key))
+
+    def _state_at(self, side, q, base_q, base_transforms):
+        """Forward the arm's measured link frames to a planned joint state."""
+        arm = self.arm[side]
+        deltas = q[arm] - base_q[arm]
+        link_indices = self.arm_links[side]
+        base_links = base_transforms[link_indices]
+        base_rotations = Rotation.from_quat(base_links[:, 3:])
+        base_axes = base_rotations.apply(self.axes[side])
+        base_pivots = base_links[:, :3] + base_rotations.apply(self.pivots[side])
+        rotations = [Rotation.from_rotvec(axis * delta)
+                     for axis, delta in zip(base_axes, deltas)]
+
+        def move_point(point, through):
+            point = np.asarray(point, dtype=float).copy()
+            for index in range(through, -1, -1):
+                point = base_pivots[index] + rotations[index].apply(
+                    point - base_pivots[index]
+                )
+            return point
+
+        def move_axis(axis, through):
+            axis = np.asarray(axis, dtype=float).copy()
+            for index in range(through - 1, -1, -1):
+                axis = rotations[index].apply(axis)
+            return axis
+
+        link_points, link_rotations = {}, {}
+        for link_number in range(1, 8):
+            link_index = link_indices[link_number-1]
+            link_points[link_index] = move_point(
+                base_transforms[link_index, :3], link_number - 1
+            )
+            rotation = Rotation.from_quat(base_transforms[link_index, 3:])
+            for joint_index in range(link_number - 1, -1, -1):
+                rotation = rotations[joint_index] * rotation
+            link_rotations[link_index] = rotation
+        pivots = [move_point(point, index - 1) if index else point.copy()
+                  for index, point in enumerate(base_pivots)]
+        axes = [move_axis(axis, index) for index, axis in enumerate(base_axes)]
+        wrist_index = self.wrist[side]
+        wrist_rotation = link_rotations[wrist_index]
+        tip = link_points[wrist_index] + wrist_rotation.apply(self.tips[side])
+        return link_points, link_rotations, axes, pivots, tip, self._tool_orientation(wrist_rotation)
+
+
+    def wait(self, ticks, phase=""):
+        self.advance(ticks, phase)
+
+    def _arm_solution(self, phase, side, goal, q, transforms, preflight=False,
+                      state=None, diagnostics=None):
+        point, orient, jaw = goal
+        arm = self.arm[side]
+        f1 = self.profile.name == "f1" and self.check_reach
+        # F1 places an individual blade in a narrow gap. Use a smaller
+        # continuity penalty and validate the resulting placement more tightly.
+        continuity = .002 if f1 else .015
+        position_tolerance = .012 if f1 else .035
+        rotation_tolerance = 10. if f1 else 25.
+        if state is None:
+            tf = transforms[self.arm_links[side]]
+            rots = Rotation.from_quat(tf[:, 3:])
+            axes = rots.apply(self.axes[side])
+            pivots = tf[:, :3] + rots.apply(self.pivots[side])
+            tip, rot = self.pose(side)
+        else:
+            _, _, axes, pivots, tip, rot = state
+
+        # Product of exponentials around the seven measured world-space joint axes.
+        def forward(angles):
+            p, r = tip.copy(), rot
+            rotations = Rotation.from_rotvec(axes * (angles - q[arm])[:, None])
+            for i in range(6, -1, -1):
+                p = pivots[i] + rotations[i].apply(p - pivots[i])
+                r = rotations[i] * r
+            return p, r
+
+        def residual(angles):
+            p, r = forward(angles)
+            margin = np.minimum(angles - lo, hi - angles)
+            if f1:
+                limit_cost = .015 * np.maximum(0., math.radians(18.) - margin)
+            else:
+                limit_cost = ARM_LIMIT_AVOIDANCE_WEIGHT * np.maximum(
+                    0.0, math.radians(ARM_LIMIT_AVOIDANCE_DEG) - margin
+                )
+            return np.r_[
+                p - point,
+                0.13 * (r * orient.inv()).as_rotvec(),
+                continuity * (angles - q[arm]),
+                limit_cost,
+            ]
+
+        def jacobian(angles):
+            """Spatial joint Jacobian for F1's precise blade placement."""
+            prefix, translation = np.eye(3), np.zeros(3)
+            joint_axes, joint_pivots = [], []
+            rotations = Rotation.from_rotvec(axes * (angles - q[arm])[:, None]).as_matrix()
+            for axis, pivot, rotation in zip(axes, pivots, rotations):
+                joint_axes.append(prefix @ axis)
+                joint_pivots.append(prefix @ pivot + translation)
+                translation += prefix @ (pivot - rotation @ pivot)
+                prefix = prefix @ rotation
+            p = prefix @ tip + translation
+            rv = (Rotation.from_matrix(prefix) * rot * orient.inv()).as_rotvec()
+            x, y, z = rv
+            skew = np.array([[0., -z, y], [z, 0., -x], [-y, x, 0.]])
+            theta = np.linalg.norm(rv)
+            factor = (1. - .5*theta / np.tan(.5*theta)) / theta**2 if theta > 1e-3 else 1./12.
+            log_jac = np.eye(3) - .5*skew + factor * skew @ skew
+            margin = np.minimum(angles - lo, hi - angles)
+            limit_slope = .015 * np.where(angles - lo < hi - angles, -1., 1.)
+            limit_slope[margin >= math.radians(18.)] = 0.
+            return np.vstack((np.cross(joint_axes, p - joint_pivots).T,
+                              .13 * log_jac @ np.asarray(joint_axes).T,
+                              continuity * np.eye(7), np.diag(limit_slope)))
+
+        lo, hi = self.limits[arm].T
+        if self.check_reach:
+            margin = math.radians(ARM_COMMAND_MARGIN_DEG)
+            lo, hi = lo + margin, hi - margin
+        result = least_squares(
+            residual,
+            np.clip(q[arm], lo, hi),
+            bounds=(lo, hi),
+            jac=jacobian if f1 else "2-point",
+            max_nfev=55,
+            ftol=1e-7,
+            gtol=1e-6,
+        )
+        if self.check_reach:
+            p, r = forward(result.x)
+            position_error = float(np.linalg.norm(p - point))
+            rotation_error = float(np.degrees((r * orient.inv()).magnitude()))
+            # A reset-pose seed often reaches a different IK branch than the
+            # approach trajectory. Try bounded alternatives before rejecting it.
+            if position_error > position_tolerance or rotation_error > rotation_tolerance:
+                seeds = [(lo+hi)/2, lo*.25+hi*.75, lo*.75+hi*.25]
+                for seed in seeds:
+                    candidate = least_squares(residual, seed, bounds=(lo,hi), max_nfev=100,
+                                              jac=jacobian if f1 else "2-point")
+                    if (state is not None or not preflight) and np.max(np.abs(candidate.x-q[arm])) > np.pi/2:
+                        continue
+                    cp, cr = forward(candidate.x)
+                    pe = float(np.linalg.norm(cp-point))
+                    re = float(np.degrees((cr*orient.inv()).magnitude()))
+                    if max(pe/position_tolerance,re/rotation_tolerance) < max(
+                            position_error/position_tolerance,rotation_error/rotation_tolerance):
+                        result, position_error, rotation_error = candidate, pe, re
+                    if position_error <= position_tolerance and rotation_error <= rotation_tolerance:
+                        break
+            # A chain-length bound is independent of the IK seed. For the
+            # orientation-specific wrist target we also account for angular tolerance.
+            wrist_goal = point - orient.apply(self.tool_offsets[side])
+            wrist_pos = (transforms[self.wrist[side], :3] if state is None
+                         else state[0][self.wrist[side]])
+            chain = np.vstack([pivots, wrist_pos])
+            radius = np.linalg.norm(np.diff(chain, axis=0), axis=1).sum()
+            excess = float(np.linalg.norm(wrist_goal - pivots[0]) - radius)
+            margin = np.minimum(result.x - self.limits[arm, 0], self.limits[arm, 1] - result.x)
+            closest = int(np.argmin(margin))
+            arm_margin_deg = float(np.degrees(np.min(margin)))
+            if diagnostics is not None:
+                diagnostics.append((position_error, rotation_error, arm_margin_deg))
+            if position_error > position_tolerance or rotation_error > rotation_tolerance or arm_margin_deg < .5:
+                if arm_margin_deg < .5:
+                    reason = "joint_margin"
+                else:
+                    reason = "outside_wrist_span" if excess > .035 + 2*np.linalg.norm(self.tips[side])*np.sin(np.deg2rad(12.5)) else "ik_tolerance"
+                self.reach_failure = dict(
+                    reason=reason, phase=phase, side=side, target_m=point.tolist(),
+                    position_error_mm=round(position_error*1000, 1),
+                    rotation_error_deg=round(rotation_error, 1),
+                    nearest_joint=self.names[arm[closest]],
+                    joint_margin_deg=round(float(np.degrees(margin[closest])), 2),
+                    min_solution_margin_deg=round(arm_margin_deg, 3),
+                    current_arm_joint_positions_rad=q[arm].tolist(),
+                    candidate_arm_joint_solution_rad=result.x.tolist(),
+                    left_arm_joint_positions_rad=q[self.arm["l"]].tolist(),
+                    right_arm_joint_positions_rad=q[self.arm["r"]].tolist(),
+                    wrist_span_excess_mm=round(excess*1000, 1),
+                )
+                raise ReachabilityError(f"{side}: {reason} at {phase}", self.reach_failure)
+        if self.check_reach or self.profile.gripper_unit == "prismatic_m":
+            low, high = self.limits[self.grip[side]]
+            # PhysX stores SI limits as float32. Compare in that precision
+            # so the exact double-precision URDF endpoint remains legal.
+            position = self.profile.jaw_position(jaw)
+            if self.profile.gripper_unit == "prismatic_m":
+                position = np.float32(position)
+            if not low <= position <= high:
+                self.reach_failure = dict(reason="gripper_limit", phase=phase, side=side)
+                raise ReachabilityError(f"{side}: requested jaw outside joint limits", self.reach_failure)
+        return result.x
+
+    def _planned_boxes(self, side, q, base_q, base_transforms):
+        points, rotations, _, _, _, _ = self._state_at(side, q, base_q, base_transforms)
+        wrist = self.wrist[side]
+        wrist_delta = rotations[wrist] * Rotation.from_quat(base_transforms[wrist, 3:]).inv()
+        for name in self.profile.checked_wrist_attachment_links(side):
+            index = self.links.index(name)
+            points[index] = points[wrist] + wrist_delta.apply(
+                base_transforms[index, :3] - base_transforms[wrist, :3]
+            )
+            rotations[index] = wrist_delta * Rotation.from_quat(base_transforms[index, 3:])
+        boxes = {}
+        for index, point in points.items():
+            center, extent = self.bounds_local[index]
+            rotation = rotations[index]
+            boxes[self.links[index]] = (point + rotation.apply(center), rotation.as_matrix(), extent)
+        return boxes
+
+    def preflight_sequence(self, checkpoints, obstacles, *, camera_margin=MARGIN):
+        """Solve one continuous joint branch and reject any unsafe swept sample."""
+        q = self.joint_positions()
+        base_q = q.copy()
+        base_transforms = self.robot.get_link_transforms()[0].copy()
+        planned = []
+        diagnostics = []
+        min_clearance = float("inf")
+
+        for index, (phase, side, goal, ticks) in enumerate(checkpoints):
+            state = self._state_at(side, q, base_q, base_transforms)
+            arm = self.arm[side]
+            evidence = dict(
+                waypoint_index=index, target_m=goal[0].tolist(),
+                target_rotation_xyzw=goal[1].as_quat().tolist(),
+                measured_left_rad=base_q[self.arm["l"]].tolist(),
+                measured_right_rad=base_q[self.arm["r"]].tolist(),
+            )
+            try:
+                solution = self._arm_solution(
+                    phase, side, goal, q, base_transforms, preflight=True,
+                    state=state, diagnostics=diagnostics,
+                )
+            except ReachabilityError as exc:
+                self.reach_failure = None
+                raise ReachabilityError(str(exc), {**(exc.details or {}), **evidence}) from exc
+            next_q = q.copy()
+            next_q[arm] = solution
+            delta = solution - q[arm]
+            samples = max(1, int(np.ceil(np.max(np.abs(delta)) / np.deg2rad(1.0))))
+            other = "r" if side == "l" else "l"
+            stationary = self._planned_boxes(other, q, base_q, base_transforms)
+            obstacles_at_step = obstacles(index) if callable(obstacles) else obstacles
+            panel_boxes = {
+                ob["name"]: flap_panel_box(ob["hinge"], ob["angle"], ob["inward_sign"], ob["flap_axis"],
+                                           half_width=ob.get("half_width"), depth=ob.get("depth"),
+                                           yaw=ob.get("yaw", 0.))
+                for ob in obstacles_at_step
+            }
+            obstacles_by_name = {**panel_boxes, **stationary}
+            centers, rotations, extents = map(np.asarray, zip(*obstacles_by_name.values()))
+            extents[len(panel_boxes):] += preflight_margins(self.profile, other, stationary, camera_margin, stationary=True)
+            for fraction in np.linspace(0.0, 1.0, samples + 1):
+                sample_q = q.copy()
+                sample_q[arm] += fraction * delta
+                moving = self._planned_boxes(side, sample_q, base_q, base_transforms)
+                local_centers, local_rotations, local_extents = map(np.asarray, zip(*moving.values()))
+                local_extents += preflight_margins(self.profile, side, moving, camera_margin)
+                gaps = oriented_box_gaps(
+                    (local_centers[:, None], local_rotations[:, None], local_extents[:, None]),
+                    (centers[None, :], rotations[None, :], extents[None, :]),
+                )
+                link_i, obstacle_i = np.unravel_index(np.argmin(gaps), gaps.shape)
+                gap = float(gaps[link_i, obstacle_i])
+                min_clearance = min(min_clearance, gap)
+                if gap <= 0:
+                    link_name = list(moving)[link_i]
+                    obstacle_name = list(obstacles_by_name)[obstacle_i]
+                    raise ReachabilityError(
+                        f"{link_name} swept into {obstacle_name} at {phase}",
+                        dict(reason="swept_collision", phase=phase, side=side,
+                             link=link_name, obstacle=obstacle_name,
+                             clearance_mm=round(gap * 1000, 1), sample_fraction=float(fraction),
+                             current_arm_joint_positions_rad=q[arm].tolist(),
+                             candidate_arm_joint_solution_rad=solution.tolist(),
+                             left_arm_joint_positions_rad=q[self.arm["l"]].tolist(),
+                             right_arm_joint_positions_rad=q[self.arm["r"]].tolist(),
+                             **evidence),
+                    )
+            planned.append((phase, side, goal, ticks, solution.copy(), q[arm].copy()))
+            q = next_q
+        worst_pos, worst_rot, min_margin = (
+            max(row[0] for row in diagnostics),
+            max(row[1] for row in diagnostics),
+            min(row[2] for row in diagnostics),
+        )
+        return planned, (worst_pos, worst_rot, min_margin, min_clearance)
+
+    def execute_planned(self, plan):
+        for phase, side, goal, ticks, solution, start in plan:
+            desired = self.target.copy()
+            arm = self.arm[side]
+            desired[0, self.grip[side]] = self.profile.jaw_position(goal[2])
+            steps = max(math.ceil(ticks / 4), math.ceil(
+                np.max(np.abs(solution - start) / self.max_target_step[arm])
+            ))
+            for fraction in np.arange(1, steps + 1) / steps:
+                desired[0, arm] = start + fraction * (solution - start)
+                self.target[:] = desired
+                self.advance(4, phase)
+
+    def preflight(self, checkpoints):
+        """Check required task poses without writing targets or stepping physics."""
+        q = self.joint_positions()
+        transforms = self.robot.get_link_transforms()[0].copy()
+        for phase, side, goal in checkpoints:
+            self._arm_solution(phase, side, goal, q, transforms, preflight=True)
+
+    def move(self, phase, goals, ticks=160):
+        q = self.joint_positions()
+        transforms = self.robot.get_link_transforms()[0].copy()
+        desired = self.target.copy()
+        for side, goal in goals.items():
+            desired[0, self.arm[side]] = self._arm_solution(phase, side, goal, q, transforms)
+            desired[0, self.grip[side]] = self.profile.jaw_position(goal[2])
+        self.reach_failure = None
+        for _ in range(0, ticks, 4):
+            self.target += np.clip(
+                desired - self.target,
+                -self.max_target_step,
+                self.max_target_step,
+            )
+            self.robot.set_dof_position_targets(self.target, ROWS)
+            self.advance(4, phase)
