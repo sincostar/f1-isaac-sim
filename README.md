@@ -2,6 +2,33 @@
 
 在 NVIDIA Isaac Sim 6.2.0 中复现 F1、G2 双臂开箱工位。仓库包含两个可直接加载的 USD 场景、F5/F4/F2S 纸箱、纹理和标定、固定版本的控制策略、RGB-D 纸箱分割模型和本地实验台。
 
+## 三维资产与工位预览
+
+以下图片从仓库的 USD 场景渲染。点击图片查看高清图，点击型号打开对应资产。纸箱采用相同的取景比例，尺寸按长 × 宽 × 高标注。
+
+| [F5](asset/carton_rebound/carton.usda) | [F4](asset/carton_f4_rebound/carton.usda) | [F2S](asset/carton_f2s_rebound/carton.usda) |
+| :---: | :---: | :---: |
+| [![F5 纸箱](docs/previews/f5.jpg)](docs/previews/f5.jpg) | [![F4 纸箱](docs/previews/f4.jpg)](docs/previews/f4.jpg) | [![F2S 纸箱](docs/previews/f2s.jpg)](docs/previews/f2s.jpg) |
+| 400 × 300 × 300 mm | 400 × 300 × 200 mm | 200 × 200 × 150 mm |
+| `f5_rebound` | `f4_rebound` | `f2s_rebound` |
+
+| [F1 机器人](asset/f1/f1.usd) | [G2 机器人](asset/g2/g2.usd) |
+| :---: | :---: |
+| [![F1 双臂机器人](docs/previews/f1.jpg)](docs/previews/f1.jpg) | [![G2 双臂机器人](docs/previews/g2.jpg)](docs/previews/g2.jpg) |
+
+### 双臂开箱工位
+
+在 [F1 工位](env/unboxing_workcell_f1_isaac.usd) 或 [G2 工位](env/unboxing_workcell_g2_isaac.usd) 的 `Box` 节点切换 `cartonModel`，即可复现下列组合。两个工位均默认选用 `f5_rebound`。
+
+| F5 | F4 | F2S |
+| :---: | :---: | :---: |
+| [![F1 与 F5 纸箱工位](docs/previews/f1_f5.jpg)](docs/previews/f1_f5.jpg) | [![F1 与 F4 纸箱工位](docs/previews/f1_f4.jpg)](docs/previews/f1_f4.jpg) | [![F1 与 F2S 纸箱工位](docs/previews/f1_f2s.jpg)](docs/previews/f1_f2s.jpg) |
+| F1 × F5 | F1 × F4 | F1 × F2S |
+| [![G2 与 F5 纸箱工位](docs/previews/g2_f5.jpg)](docs/previews/g2_f5.jpg) | [![G2 与 F4 纸箱工位](docs/previews/g2_f4.jpg)](docs/previews/g2_f4.jpg) | [![G2 与 F2S 纸箱工位](docs/previews/g2_f2s.jpg)](docs/previews/g2_f2s.jpg) |
+| G2 × F5 | G2 × F4 | G2 × F2S |
+
+[预览图生成方法](docs/experiments.md#渲染预览图) · [资产与相机索引](asset/README.md)
+
 ## 启动
 
 准备支持 RTX 的 NVIDIA GPU 和 Isaac Sim 6.2.0。用 Isaac Sim 随附的 Python 运行仿真。以下命令在克隆后的仓库根目录、Windows PowerShell 中执行。将路径换成你的安装位置。
@@ -20,12 +47,12 @@ $sim = 'C:\path\to\isaac-sim-6.2.0\python.bat'
 下面三条命令分别运行 F1 固定、F1 自由、G2 视觉试探工况。`--policy` 加载固定参数。省略 `--camera-hz 0` 可录制回放，添加 `--gui` 可打开仿真窗口。
 
 ```powershell
-& $sim .\run_cap.py --robot f1 --f1-policy standard --carton-physics fixed --carton rebound --attempts --policy .\policies\f1.json --episodes 1 --camera-hz 0 --no-ros-env
-& $sim .\run_cap.py --robot f1 --f1-policy stabilized --carton-physics free --carton rebound --attempts --policy .\policies\f1.json --episodes 1 --camera-hz 0 --no-ros-env
-& $sim .\run_cap.py --robot g2 --carton rebound --attempts --policy .\policies\g2.json --episodes 1 --camera-hz 0 --no-ros-env
+& $sim .\run_cap.py --robot f1 --f1-policy standard --carton-physics fixed --carton f5_rebound --attempts --policy .\policies\f1.json --episodes 1 --camera-hz 0 --no-ros-env
+& $sim .\run_cap.py --robot f1 --f1-policy stabilized --carton-physics free --carton f5_rebound --attempts --policy .\policies\f1.json --episodes 1 --camera-hz 0 --no-ros-env
+& $sim .\run_cap.py --robot g2 --carton f5_rebound --attempts --policy .\policies\g2.json --episodes 1 --camera-hz 0 --no-ros-env
 ```
 
-`rebound`、`f4_rebound`、`f2s_rebound` 分别是三种分段回弹纸箱，供视觉试探使用。G2 省略 `--attempts` 可运行几何基线。命令默认使用 `--mode eval` 和 `--seed 7`。进程退出码正常表示批次结束，每回合是否达标请查看 `runs/<运行编号>/live.json` 中的 `history[].success`。
+`f5_rebound`、`f4_rebound`、`f2s_rebound` 分别是三种分段回弹纸箱，供视觉试探使用。G2 省略 `--attempts` 可运行几何基线。命令默认使用 `--mode eval` 和 `--seed 7`。进程退出码正常表示批次结束，每回合是否达标请查看 `runs/<运行编号>/live.json` 中的 `history[].success`。
 
 ### 查看进度与回放
 

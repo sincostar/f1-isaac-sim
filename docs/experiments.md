@@ -44,7 +44,7 @@ $last = Get-ChildItem .\runs\*\live.json | Sort-Object LastWriteTime -Descending
 
 
 ```powershell
-& $sim .\run_cap.py --mode eval --carton rebound --episodes 4 --box-jitter-mm 3 --seed 7 --hinge-seed 7/1 --camera-hz 2 --no-ros-env
+& $sim .\run_cap.py --mode eval --carton f5_rebound --episodes 4 --box-jitter-mm 3 --seed 7 --hinge-seed 7/1 --camera-hz 2 --no-ros-env
 ```
 
 ### 指定逐回合位置
@@ -52,12 +52,12 @@ $last = Get-ChildItem .\runs\*\live.json | Sort-Object LastWriteTime -Descending
 批量评估可以用 `--positions-mm` 指定 JSON 文件。文件包含逐回合的 `[ΔX, ΔY]` 数组，单位为毫米，长度须与 `--episodes` 一致。使用同一 `--hinge-seed` 可复用各盖的回弹随机序列。下列命令复用历史实验的五个评估位置与参数，控制器使用当前版本。
 
 ```powershell
-& $sim .\run_cap.py --mode eval --episodes 5 --carton rebound --policy .\experiments\xy100\selected_policy.json --positions-mm .\experiments\xy100\evaluation_mm.json --hinge-seed 7/1 --camera-hz 2 --no-ros-env
+& $sim .\run_cap.py --mode eval --episodes 5 --carton f5_rebound --policy .\experiments\xy100\selected_policy.json --positions-mm .\experiments\xy100\evaluation_mm.json --hinge-seed 7/1 --camera-hz 2 --no-ros-env
 ```
 
 ## 纸箱选择与回弹
 
-工位默认使用 `asset/carton_rebound/carton.usda`。试验台顶部的“试验纸箱”会筛选该箱型的运行记录，并保存为下次启动的箱型。运行中的回合继续使用启动时的选择。命令行可用 `--carton rebound` 或 `--carton original` 覆盖一次。直接打开主 USD 时，可在 Box 节点的 `cartonModel` 变体集中选择。交互模式下，分段规则由资产附带的 Isaac Sim Python Behavior Script 执行；按 Isaac Sim 的场景脚本提示加载后按 Play。命令行仿真通过同一物理模型逐步更新。
+工位默认使用 `asset/carton_rebound/carton.usda`。试验台顶部的“试验纸箱”会筛选该箱型的运行记录，并保存为下次启动的箱型。运行中的回合继续使用启动时的选择。命令行可用 `--carton f5_rebound` 或 `--carton original` 覆盖一次。直接打开主 USD 时，可在 Box 节点的 `cartonModel` 变体集中选择。交互模式下，分段规则由资产附带的 Isaac Sim Python Behavior Script 执行；按 Isaac Sim 的场景脚本提示加载后按 Play。命令行仿真通过同一物理模型逐步更新。
 
 | 单片盖的实测角度 | 自由运动规则 |
 | --- | --- |
@@ -81,3 +81,14 @@ $best = Get-ChildItem .\runs\*\live.json |
   Sort-Object LastWriteTime -Descending | Select-Object -First 1
 & $sim .\run_cap.py --mode eval --episodes 3 --policy (Join-Path $best.DirectoryName 'best.json') --no-ros-env
 ```
+
+## 渲染预览图
+
+用 Isaac Sim 6.2.0 的 Python 在仓库根目录执行。默认生成三张纸箱图、两张机器人图与六张工位图，保存到 `docs/previews/`，每张 1500 × 1200 像素。`--only` 可指定单个或多个画面，`--draft` 将低分辨率预览保存到 `runs/preview-drafts/`。
+
+```powershell
+& $sim .\tools\render_previews.py
+& $sim .\tools\render_previews.py --only f5 f1 f1_f5 --draft
+```
+
+渲染脚本从工位 USD 读取初始姿态和纸箱变体。相机、照明、背景与单体展示用的可见性设置只写入会话层。工位图展示仿真开始前的静态布局，开箱效果请通过评估回合查看。

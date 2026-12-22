@@ -6,6 +6,7 @@ import omni.usd
 from pxr import Gf, PhysicsSchemaTools
 
 from .carton import IsaacCarton
+from .cartons import DEFAULT_CARTON, canonical_carton
 from .scene import load_scene
 from ..robot.profiles import get_profile
 from ..robot.isaac import IsaacRobot
@@ -24,7 +25,7 @@ class Workcell:
 
     def reset(
         self,
-        carton="rebound",
+        carton=DEFAULT_CARTON,
         carton_seed=7,
         torso_pitch=None,
         box_offset=(0.0, 0.0, 0.0),
@@ -32,6 +33,7 @@ class Workcell:
         carton_physics="fixed", table_friction=.35, carton_mass_scale=1., box_yaw_deg=0.,
     ):
         self.close()
+        carton = canonical_carton(carton)
         self.box_offset = tuple(float(v) for v in box_offset)
         stage = load_scene(self.ctx, carton, box_offset=self.box_offset, profile=self.profile,
                            visual_stress=visual_stress, carton_physics=carton_physics,

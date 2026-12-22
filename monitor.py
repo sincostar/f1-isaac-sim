@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
-from cap.environment.cartons import MODELS, PREFERENCE, selected_carton
+from cap.environment.cartons import MODELS, PREFERENCE, canonical_carton, selected_carton
 
 ROOT = Path(__file__).resolve().parent
 SELECTION_LOCK = Lock()
@@ -58,9 +58,8 @@ class Monitor(BaseHTTPRequestHandler):
             try:
                 for p in paths:
                     if p not in RUN_MODELS:
-                        RUN_MODELS[p] = json.loads(p.read_text(encoding="utf-8")).get(
-                            "carton", "original"
-                        )
+                        saved = json.loads(p.read_text(encoding="utf-8"))
+                        RUN_MODELS[p] = canonical_carton(saved.get("carton", "original"))
             except (ValueError, OSError):
                 return self.send_error(503)
             paths = [p for p in paths if RUN_MODELS[p] == carton]
@@ -73,6 +72,8 @@ class Monitor(BaseHTTPRequestHandler):
                 state = json.loads(path.read_text(encoding="utf-8")) if path else None
             except (OSError, ValueError):
                 return self.send_error(503)
+            if state is not None:
+                state["carton"] = carton
             payload = json.dumps(
                 dict(
                     runs=list(runs),

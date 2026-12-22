@@ -2,12 +2,14 @@
 
 [F1 工位](../env/unboxing_workcell_f1_isaac.usd) 和 [G2 工位](../env/unboxing_workcell_g2_isaac.usd) 使用相对路径解析资产。迁移时将 `env/` 和 `asset/` 置于同一项目根目录。
 
+[![F1、G2 与三种纸箱的工位总览](../docs/workcells.jpg)](../docs/workcells.jpg)
+
 | 资产入口 | USD 根节点 | 内容 |
 | --- | --- | --- |
 | [f1/f1.usd](f1/f1.usd) | `/F1` | F1 机器人、AR10 双臂、夹爪和三路 RGB-D 相机 |
 | [g2/g2.usd](g2/g2.usd) | `/G2` | 机器人几何、刚体、关节、夹爪联动和三路 RGB 相机 |
 | [carton/carton.usd](carton/carton.usd) | `/Carton` | F5，400 × 300 × 300 mm，弹簧铰链，`original` |
-| [carton_rebound/carton.usda](carton_rebound/carton.usda) | `/Carton` | F5，400 × 300 × 300 mm，分段回弹，默认 `rebound` |
+| [carton_rebound/carton.usda](carton_rebound/carton.usda) | `/Carton` | F5，400 × 300 × 300 mm，分段回弹，默认 `f5_rebound` |
 | [carton_f4/carton.usd](carton_f4/carton.usd) | `/Carton` | F4，400 × 300 × 200 mm，弹簧铰链，`f4_original` |
 | [carton_f4_rebound/carton.usda](carton_f4_rebound/carton.usda) | `/Carton` | F4，400 × 300 × 200 mm，分段回弹，`f4_rebound` |
 | [carton_f2s/carton.usd](carton_f2s/carton.usd) | `/Carton` | F2S，200 × 200 × 150 mm，弹簧铰链，`f2s_original` |
@@ -16,6 +18,8 @@
 三种纸箱均使用 6 mm 厚纸板。分段回弹层引用各自的弹簧版几何，并共用 `carton_rebound/behavior.py` 和 `carton_rebound/hinges.py`。在项目根目录运行 Isaac Sim 6.2 的 `python.bat asset\build_cartons.py` 可重新生成 F4 和 F2S 的四个资产。
 
 弹簧版外盖的驱动目标为 29°，在重力下静止于约 10°。F5 的刚度和阻尼校准写在工位的 `original` 变体内。
+
+[查看纸箱、机器人和六种工位组合的高清预览](../README.md#三维资产与工位预览)
 
 ## 机器人与相机
 

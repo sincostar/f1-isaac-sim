@@ -34,7 +34,7 @@ def verify_files():
 def verify_usd():
     """Resolve references in all variants using the Isaac Sim USD libraries."""
     sys.path.insert(0, str(ROOT))
-    from cap.environment.cartons import MODELS
+    from cap.environment.cartons import DEFAULT_CARTON, MODELS
     from cap.robot.profiles import PROFILES
 
     dlls = None
@@ -57,6 +57,8 @@ def verify_usd():
             variants = stage.GetPrimAtPath(profile.box_path).GetVariantSet("cartonModel")
             if set(variants.GetVariantNames()) != set(MODELS):
                 raise SystemExit(f"{path}: carton variants do not match launcher")
+            if variants.GetVariantSelection() != DEFAULT_CARTON:
+                raise SystemExit(f"{path}: unexpected default carton")
             for name in MODELS:
                 if not variants.SetVariantSelection(name):
                     raise SystemExit(f"{path}: failed to select {name}")
