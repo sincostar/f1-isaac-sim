@@ -1,90 +1,51 @@
-# F1 / G2 双臂开箱仿真
+# F1 / G2 双臂开箱 · 从现场视频到自主策略
 
-在 NVIDIA Isaac Sim 6.2.0 中复现 F1、G2 双臂开箱工位。仓库包含两个可直接加载的 USD 场景、F5/F4/F2S 纸箱、纹理和标定、固定版本的控制策略、RGB-D 纸箱分割模型和本地实验台。
+**环境视频和测量表 → 可交互的三维工位 → 自主开箱程序**
 
-[双臂开箱工位场景还原与采集 SOP](docs/workcell-sop/README.md) · [九项测距示意图](docs/workcell-sop/measurements.svg)
+以 G2 和 F5 纸箱为例，用手机拍下工位，量出关键距离，再用两条提示词指导编程智能体在 Isaac Sim 中复原场景、编写能适应箱位变化的 Python 策略。
 
-## 三维资产与工位预览
+[完整操作与提示词](docs/workcell-sop/README.md) · [测量数据样例](docs/workcell-sop/measurements.example.json) · [直接运行已有仿真](docs/simulation.md#启动)
 
-以下图片从仓库的 USD 场景渲染。点击图片查看高清图，点击型号打开对应资产。纸箱采用相同的取景比例，尺寸按长 × 宽 × 高标注。
+## 1 拍摄环境视频
 
-| [F5](asset/carton_rebound/carton.usda) | [F4](asset/carton_f4_rebound/carton.usda) | [F2S](asset/carton_f2s_rebound/carton.usda) |
-| :---: | :---: | :---: |
-| [![F5 纸箱](docs/previews/f5.jpg)](docs/previews/f5.jpg) | [![F4 纸箱](docs/previews/f4.jpg)](docs/previews/f4.jpg) | [![F2S 纸箱](docs/previews/f2s.jpg)](docs/previews/f2s.jpg) |
-| 400 × 300 × 300 mm | 400 × 300 × 200 mm | 200 × 200 × 150 mm |
-| `f5_rebound` | `f4_rebound` | `f2s_rebound` |
+先把机器人、桌子和纸箱摆到采集开始时的状态。确认设备停稳后，用手机同一镜头连续拍摄，移动机位时让相邻画面保留同一个桌角或箱边。
 
-| [F1 机器人](asset/f1/f1.usd) | [G2 机器人](asset/g2/g2.usd) |
-| :---: | :---: |
-| [![F1 双臂机器人](docs/previews/f1.jpg)](docs/previews/f1.jpg) | [![G2 双臂机器人](docs/previews/g2.jpg)](docs/previews/g2.jpg) |
+1. **从机器人后方拍全景**，同时拍到两面墙、地面、底盘和桌面。
+2. **沿桌边缓慢绕到侧面**，停一下，拍清箱底、桌沿和双臂的相对位置。
+3. **补拍高低两个角度**，从上方看箱盖叠放和中央缝，再降低机位拍底盘 A/B。
 
-### 手摇升降桌
+按[测距图](docs/workcell-sop/measurements.svg)量三组距离。桌子和底盘各自量到两面墙，纸箱量到桌沿。回看视频，确认箱底和底盘测点清晰可见。
 
-[605 mm](asset/table/table.usd) · [722 mm](asset/table/table_722mm.usd) · [900 mm](asset/table/table_900mm.usd) · [导入说明](asset/table/README.md)
+## 2 生成三维数字资产
 
-升降桌可单独引用。以下 F1 和 G2 工位仍使用原工作台。
+在仓库副本的 `input/` 中放入 `scene.mp4`、按[样例](docs/workcell-sop/measurements.example.json)填写的 `measurements.json` 和已存的 `pose.json`。把下面的提示词交给能看图、写脚本和运行 OpenUSD 的编程智能体。
 
-### 双臂开箱工位
+~~~text
+请读取 input/ 中的环境视频、测量表和初始位姿，在仓库副本里复原 G2 开箱工位。
+抽取多个视角，用桌长定标，按墙距摆桌和底盘，按桌沿到箱底的距离摆箱。
+复用现有 G2 和 F5 模型，保留机器人关节、相机、碰撞体和四片可动箱盖。
+交付可加载的 USD、生成脚本、同视角对照图和九项尺寸复核表。
+标出遮挡或缺失信息，说明需要补拍或复测的位置。
+~~~
 
-在 [F1 工位](env/unboxing_workcell_f1_isaac.usd) 或 [G2 工位](env/unboxing_workcell_g2_isaac.usd) 的 `Box` 节点切换 `cartonModel`，即可复现下列组合。两个工位均默认选用 `f5_rebound`。
+[复制完整建模提示词](docs/workcell-sop/README.md#prompt-a)　·　[查看 G2 工位成品](docs/previews/g2_f5.jpg)
 
-| F5 | F4 | F2S |
-| :---: | :---: | :---: |
-| [![F1 与 F5 纸箱工位](docs/previews/f1_f5.jpg)](docs/previews/f1_f5.jpg) | [![F1 与 F4 纸箱工位](docs/previews/f1_f4.jpg)](docs/previews/f1_f4.jpg) | [![F1 与 F2S 纸箱工位](docs/previews/f1_f2s.jpg)](docs/previews/f1_f2s.jpg) |
-| F1 × F5 | F1 × F4 | F1 × F2S |
-| [![G2 与 F5 纸箱工位](docs/previews/g2_f5.jpg)](docs/previews/g2_f5.jpg) | [![G2 与 F4 纸箱工位](docs/previews/g2_f4.jpg)](docs/previews/g2_f4.jpg) | [![G2 与 F2S 纸箱工位](docs/previews/g2_f2s.jpg)](docs/previews/g2_f2s.jpg) |
-| G2 × F5 | G2 × F4 | G2 × F2S |
+## 3 用 RAX 方法完成 Code as Policy
 
-[预览图生成方法](docs/experiments.md#渲染预览图) · [资产与相机索引](asset/README.md)
+先对照视频和测量表核对工位，在仿真中确认四片箱盖都能独立翻动。再把以下提示词交给能运行 Isaac Sim 的编程智能体。开箱时程序使用头部和双腕相机的实时观测。
 
-## 启动
+~~~text
+请按 RAX 的探索流程，在已核验的 G2 仿真工位用双臂打开四片箱盖。
+每回合重新定位纸箱。分步试做，记录箱盖能否随夹爪抬起、松手后是否回弹。
+确认成功后，把判断、动作和结果复查写成 Python 策略，保留原安全检查。
+冻结代码后在新箱位独立彩排，再用未参与调试的箱位评测，全程不人工介入。
+交付策略、复现命令、各回合结果和失败回放。
+~~~
 
-准备支持 RTX 的 NVIDIA GPU 和 Isaac Sim 6.2.0。用 Isaac Sim 随附的 Python 运行仿真。以下命令在克隆后的仓库根目录、Windows PowerShell 中执行。将路径换成你的安装位置。
+仓库已有[可运行的 G2 策略](cap/robot/policy.py)。这里借用 [RAX 论文](https://arxiv.org/abs/2610.22496v1)的探索与验证方法，原生 RAX 还需接入 G2 仿真后端。
 
-```powershell
-$sim = 'C:\path\to\isaac-sim-6.2.0\python.bat'
-& $sim .\run_cap.py --help
-```
+[复制完整开箱提示词及原生 RAX 任务示例](docs/workcell-sop/README.md#prompt-b)　·　[查看复位、试采与验收细则](docs/workcell-sop/reference.md)
 
-| 工况 | 场景 | 策略 |
-| --- | --- | --- |
-| F1 固定纸箱 | [F1 工位](env/unboxing_workcell_f1_isaac.usd) | [标准视觉策略](cap/robot/policy_f1.py)，用三路 RGB-D 和关节反馈定位、抬盖与复查 |
-| F1 可移动纸箱 | 同一 F1 工位 | [稳定策略](cap/robot/policy_f1_free.py)，测量纸箱运动并在移动坐标系中更新动作 |
-| G2 | [G2 工位](env/unboxing_workcell_g2_isaac.usd) | [G2 策略](cap/robot/policy.py)，支持场景几何基线及 RGB-D 试探模式 |
+---
 
-下面三条命令分别运行 F1 固定、F1 自由、G2 视觉试探工况。`--policy` 加载固定参数。省略 `--camera-hz 0` 可录制回放，添加 `--gui` 可打开仿真窗口。
-
-```powershell
-& $sim .\run_cap.py --robot f1 --f1-policy standard --carton-physics fixed --carton f5_rebound --attempts --policy .\policies\f1.json --episodes 1 --camera-hz 0 --no-ros-env
-& $sim .\run_cap.py --robot f1 --f1-policy stabilized --carton-physics free --carton f5_rebound --attempts --policy .\policies\f1.json --episodes 1 --camera-hz 0 --no-ros-env
-& $sim .\run_cap.py --robot g2 --carton f5_rebound --attempts --policy .\policies\g2.json --episodes 1 --camera-hz 0 --no-ros-env
-```
-
-`f5_rebound`、`f4_rebound`、`f2s_rebound` 分别是三种分段回弹纸箱，供视觉试探使用。G2 省略 `--attempts` 可运行几何基线。命令默认使用 `--mode eval` 和 `--seed 7`。进程退出码正常表示批次结束，每回合是否达标请查看 `runs/<运行编号>/live.json` 中的 `history[].success`。
-
-Ubuntu 本地启动可使用 `bash tools/run_f1_ubuntu.sh --gui`。脚本默认读取仓库同级的 `isaacsim-6.0.1/` 安装；其他位置通过 `ISAAC_SIM_ROOT` 指定。脚本仅为本次进程清理继承的 CUDA/Python 环境变量，避免系统 CUDA 库覆盖 Isaac Sim 随附版本。版本差异、依赖检查和回放命令见 [Ubuntu 启动说明](docs/ubuntu.md)。
-
-需要使用真机控制网页交互操作 F1 时，执行 `bash tools/run_f1_api.sh --gui`，打开 `http://127.0.0.1:8010/`。该 FastAPI 服务复用 `/home/test/ros2_ws/robot_demo` 的控制协议与网页，提供 22 轴状态/点动、夹爪、末端规划、准备位、抬升、WebSocket 和 RGB-D 相机接口。它持续运行并等待客户端，不自动执行开箱策略。[服务启动、坐标对齐和策略客户端说明](docs/control-api.md)。
-
-### 查看进度与回放
-
-另开一个终端，用 Python 3.8 或更新版本启动本地监控，然后打开 [实验台](http://127.0.0.1:8765)。
-
-```powershell
-python .\monitor.py
-```
-
-运行时显示动作阶段、箱盖状态和回合结果。录制开启时可查看全景与三路机载视角。默认每仿真秒录制 5 组画面。输出保存在 `runs/`，受 Git 忽略。
-
-## 固化策略与验证
-
-- [策略参数](policies/) 固定默认的躯干复位角 `lean`（度）和外盖切入偏移 `depth`（米）。策略动作由 Python 控制器生成。[ONNX 文件](cap/robot/models/carton_seg.onnx) 是纸箱分割权重，运行不需要模型服务。
-- [策略与场景清单](policies/SHA256SUMS) 固定三套控制器、共用代码、参数、模型、场景和运行资产的 SHA-256。克隆后可用 `python tools/verify_snapshot.py` 校验。
-- [实验与复现说明](docs/experiments.md) 包含参数搜索、指定箱体位置、验收读数和测试命令。
-- [资产索引](asset/README.md) 列出工位和箱型入口。
-
-## 发布范围
-
-本仓库随附仿真运行资产。Isaac Sim 本体需按 NVIDIA 的分发条件另行安装。厂商 CAD/URDF 源资料、真机 ROS 2 部署包、历史回放、备份及 RAX 源码未纳入发布。仿真结果不构成实机部署验收。
-
-实现参考 [RAX 原生仿真分支的固定提交](https://github.com/robot-agent-exploration/rax/tree/16e75db0d0258a4870935d0c4b2402ab618db11d) 的控制器与后端分离结构。
+[资产与相机](asset/README.md) · [F1 / G2 预览与启动](docs/simulation.md) · [Ubuntu](docs/ubuntu.md) · [F1 控制 API](docs/control-api.md) · [实验复现](docs/experiments.md)

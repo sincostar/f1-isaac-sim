@@ -1,0 +1,25 @@
+{
+  "length_unit": "mm",
+  "robot": "G2",
+  "table": {
+    "length": 1200,
+    "depth": 800,
+    "height": 722
+  },
+  "carton": {
+    "model": "f5_rebound",
+    "nominal_size": [400, 300, 300],
+    "physics": "fixed"
+  },
+  "baselineMm": {
+    "tableBackLeftToGreen": 220,
+    "tableBackLeftToWhite": 360,
+    "tableBackRightToWhite": 360,
+    "AToGreen": 752,
+    "AToWhite": 1844,
+    "BToWhite": 1840,
+    "boxCFromLeft": 480,
+    "boxCFromFront": 90,
+    "boxDFromFront": 90
+  }
+}
