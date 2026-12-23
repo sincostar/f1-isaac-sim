@@ -13,6 +13,7 @@
 !/cap/
 !/asset/
 !/experiments/
+!/tests/
 
 /asset/*
 !/asset/README.md

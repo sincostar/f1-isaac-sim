@@ -1,0 +1,6 @@
+# Usually provided by the Isaac Sim Python distribution. Do not upgrade its
+# bundled NumPy/SciPy/PyTorch to install this API.
+fastapi>=0.115,<1
+uvicorn>=0.29,<1
+PyYAML>=6,<7
+websockets>=14,<17

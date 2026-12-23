@@ -62,6 +62,8 @@ $sim = 'C:\path\to\isaac-sim-6.2.0\python.bat'
 
 Ubuntu 本地启动可使用 `bash tools/run_f1_ubuntu.sh --gui`。脚本默认读取仓库同级的 `isaacsim-6.0.1/` 安装；其他位置通过 `ISAAC_SIM_ROOT` 指定。脚本仅为本次进程清理继承的 CUDA/Python 环境变量，避免系统 CUDA 库覆盖 Isaac Sim 随附版本。版本差异、依赖检查和回放命令见 [Ubuntu 启动说明](docs/ubuntu.md)。
 
+需要使用真机控制网页交互操作 F1 时，执行 `bash tools/run_f1_api.sh --gui`，打开 `http://127.0.0.1:8010/`。该 FastAPI 服务复用 `/home/test/ros2_ws/robot_demo` 的控制协议与网页，提供 22 轴状态/点动、夹爪、末端规划、准备位、抬升、WebSocket 和 RGB-D 相机接口。它持续运行并等待客户端，不自动执行开箱策略。[服务启动、坐标对齐和策略客户端说明](docs/control-api.md)。
+
 ### 查看进度与回放
 
 另开一个终端，用 Python 3.8 或更新版本启动本地监控，然后打开 [实验台](http://127.0.0.1:8765)。
