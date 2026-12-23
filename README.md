@@ -16,6 +16,12 @@
 | :---: | :---: |
 | [![F1 双臂机器人](docs/previews/f1.jpg)](docs/previews/f1.jpg) | [![G2 双臂机器人](docs/previews/g2.jpg)](docs/previews/g2.jpg) |
 
+### 手摇升降桌
+
+[605 mm](asset/table/table.usd) · [722 mm](asset/table/table_722mm.usd) · [900 mm](asset/table/table_900mm.usd) · [导入说明](asset/table/README.md)
+
+升降桌可单独引用。以下 F1 和 G2 工位仍使用原工作台。
+
 ### 双臂开箱工位
 
 在 [F1 工位](env/unboxing_workcell_f1_isaac.usd) 或 [G2 工位](env/unboxing_workcell_g2_isaac.usd) 的 `Box` 节点切换 `cartonModel`，即可复现下列组合。两个工位均默认选用 `f5_rebound`。

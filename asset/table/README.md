@@ -1,4 +1,14 @@
-# Manual-crank adjustable desk
+# 手摇升降桌 · Manual-crank adjustable desk
+
+在 Isaac Sim 中选择 **File → Add Reference**，或把下表中的 USD 拖入场景。下载时请保留同级 [textures/](textures/) 目录。三个高度共用一套胡桃木纹理，根节点均为 `/Table`。每份 USD 是固定高度的静态碰撞模型，手摇把手用于外观展示。
+
+| 桌面高度 | USD 文件 | 用途 |
+| --- | --- | --- |
+| 605 mm | [table.usd](table.usd) | 默认桌面高度 |
+| 722 mm | [table_722mm.usd](table_722mm.usd) | 与现有开箱工位的桌面等高，桌面宽度与原工位不同 |
+| 900 mm | [table_900mm.usd](table_900mm.usd) | 高位伸展状态 |
+
+## Asset specifications
 
 Reference `table.usd` into an Isaac Sim 6.2 stage. The binary USD has `/Table` as its default prim and uses meters, kilograms, and Z-up. Keep `textures/` next to the USD when moving the asset. The three 2048 × 1024 walnut maps are resolved relative to the USD.
 
@@ -16,9 +26,10 @@ The desk is a static PhysX asset. The tabletop contact material uses 0.45 static
 
 ## Generate a height variant
 
-Run these commands from the Isaac Sim project directory. The generator uses the bundled OpenUSD libraries without starting Kit.
+Run the [generator](../build_table.py) from the repository root. Set `$sim` to your Isaac Sim Python launcher. The generator uses the bundled OpenUSD libraries without starting Kit.
 
 ```powershell
+$sim = 'C:\path\to\isaac-sim-6.2.0\python.bat'
 & $sim asset\build_table.py
 & $sim asset\build_table.py --height-mm 722 --output C:\path\to\table_722mm.usd
 & $sim asset\build_table.py --height-m 0.900 --output C:\path\to\table_900mm.usd

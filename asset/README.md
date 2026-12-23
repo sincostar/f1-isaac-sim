@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | [f1/f1.usd](f1/f1.usd) | `/F1` | F1 机器人、AR10 双臂、夹爪和三路 RGB-D 相机 |
 | [g2/g2.usd](g2/g2.usd) | `/G2` | 机器人几何、刚体、关节、夹爪联动和三路 RGB 相机 |
+| [手摇升降桌与导入说明](table/README.md) | `/Table` | 独立资产，1200 × 600 mm 桌面，可选 605、722、900 mm 三种高度 |
 | [carton/carton.usd](carton/carton.usd) | `/Carton` | F5，400 × 300 × 300 mm，弹簧铰链，`original` |
 | [carton_rebound/carton.usda](carton_rebound/carton.usda) | `/Carton` | F5，400 × 300 × 300 mm，分段回弹，默认 `f5_rebound` |
 | [carton_f4/carton.usd](carton_f4/carton.usd) | `/Carton` | F4，400 × 300 × 200 mm，弹簧铰链，`f4_original` |
