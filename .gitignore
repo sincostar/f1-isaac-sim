@@ -45,6 +45,8 @@
 !/experiments/xy100/evaluation_mm.json
 !/experiments/xy100/selected_policy.json
 
+!/f1_urdf_latest
+
 __pycache__/
 *.py[cod]
 *.log
