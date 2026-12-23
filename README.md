@@ -60,6 +60,8 @@ $sim = 'C:\path\to\isaac-sim-6.2.0\python.bat'
 
 `f5_rebound`、`f4_rebound`、`f2s_rebound` 分别是三种分段回弹纸箱，供视觉试探使用。G2 省略 `--attempts` 可运行几何基线。命令默认使用 `--mode eval` 和 `--seed 7`。进程退出码正常表示批次结束，每回合是否达标请查看 `runs/<运行编号>/live.json` 中的 `history[].success`。
 
+Ubuntu 本地启动可使用 `bash tools/run_f1_ubuntu.sh --gui`。脚本默认读取仓库同级的 `isaacsim-6.0.1/` 安装；其他位置通过 `ISAAC_SIM_ROOT` 指定。脚本仅为本次进程清理继承的 CUDA/Python 环境变量，避免系统 CUDA 库覆盖 Isaac Sim 随附版本。版本差异、依赖检查和回放命令见 [Ubuntu 启动说明](docs/ubuntu.md)。
+
 ### 查看进度与回放
 
 另开一个终端，用 Python 3.8 或更新版本启动本地监控，然后打开 [实验台](http://127.0.0.1:8765)。
