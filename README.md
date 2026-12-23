@@ -2,6 +2,8 @@
 
 在 NVIDIA Isaac Sim 6.2.0 中复现 F1、G2 双臂开箱工位。仓库包含两个可直接加载的 USD 场景、F5/F4/F2S 纸箱、纹理和标定、固定版本的控制策略、RGB-D 纸箱分割模型和本地实验台。
 
+[双臂开箱工位场景还原与采集 SOP](docs/workcell-sop/README.md) · [九项测距示意图](docs/workcell-sop/measurements.svg)
+
 ## 三维资产与工位预览
 
 以下图片从仓库的 USD 场景渲染。点击图片查看高清图，点击型号打开对应资产。纸箱采用相同的取景比例，尺寸按长 × 宽 × 高标注。

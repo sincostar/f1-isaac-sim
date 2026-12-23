@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="570" viewBox="0 0 1200 570" role="img" aria-labelledby="title description">
+  <title id="title">G2 工位九项复位读数</title>
+  <desc id="description">根据仓库 G2 主场景的 ReferencePoints.baselineMm 绘制的俯视示意。上方为白墙，左方为浅绿墙。底盘 A 到白墙 1844 毫米，B 到白墙 1840 毫米。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto-start-reverse"><path d="M0 0 6 3 0 6Z" fill="#35516a"/></marker>
+    <style>
+      text {font: 19px "Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif; fill:#203e55; text-anchor:middle}
+      .heading {font-weight:700;font-size:23px;text-anchor:start}
+      .note {font-size:17px;fill:#455f71}
+      .dimension {fill:none;stroke:#35516a;stroke-width:2;marker-start:url(#arrow);marker-end:url(#arrow)}
+      .wall {stroke:#587288;stroke-width:7;stroke-linecap:square}
+      .green {stroke:#5a9e85;stroke-width:7}
+      .reading {font-weight:700;fill:#145d54}
+      .point {font-weight:700;fill:#924318}
+    </style>
+  </defs>
+  <rect width="1200" height="570" rx="14" fill="#f7fafb"/>
+  <path d="M600 25V540" stroke="#cfdae2" stroke-width="2"/>
+  <text class="heading" x="30" y="43">桌子与纸箱</text>
+  <text class="heading" x="630" y="43">底盘与墙面</text>
+  <text class="note" x="1050" y="42">俯视示意 · 单位 mm</text>
+  <path class="wall" d="M60 106H552M660 106H1152"/>
+  <path class="green" d="M60 103V484M660 103V484"/>
+  <text x="308" y="89">桌后白墙</text><text x="910" y="89">同一白墙</text>
+  <text transform="translate(36 329) rotate(-90)">浅绿墙</text>
+  <text transform="translate(636 329) rotate(-90)">同一浅绿墙</text>
+  <rect x="162" y="204" width="368" height="258" rx="2" fill="#e7eef4" stroke="#56798e" stroke-width="3"/>
+  <text x="346" y="241">桌面 1200 × 800</text>
+  <path class="dimension" d="M68 204H155"/>
+  <text class="reading" x="110" y="187">⑦ 220</text>
+  <path class="dimension" d="M162 114V197"/>
+  <path class="dimension" d="M530 114V197"/>
+  <text class="reading" x="211" y="161">⑧ 360</text>
+  <text class="reading" x="480" y="161">⑨ 360</text>
+  <rect x="309" y="291" width="137" height="106" fill="#fff1d9" stroke="#aa6a37" stroke-width="3"/>
+  <text x="377" y="352">纸箱</text>
+  <path class="dimension" d="M169 397H300"/>
+  <text class="reading" x="232" y="381">① 480</text>
+  <path class="dimension" d="M309 405V455"/>
+  <path class="dimension" d="M446 405V455"/>
+  <text class="reading" x="264" y="438">② 90</text>
+  <text class="reading" x="488" y="438">③ 90</text>
+  <g fill="#924318"><circle cx="309" cy="397" r="5"/><circle cx="446" cy="397" r="5"/></g>
+  <text x="326" y="388" class="point">C</text><text x="429" y="388" class="point">D</text>
+  <text x="346" y="490">桌前沿</text>
+  <text class="note" x="300" y="537">站在机器人身后，面向桌子</text>
+  <path d="M830 401 1117 388 1120 468 833 481Z" stroke="#56798e" stroke-width="3" fill="#e7eef4"/>
+  <text x="973" y="443">底盘</text>
+  <path class="dimension" d="M668 398H882"/>
+  <text class="reading" x="769" y="380">④ 752</text>
+  <path class="dimension" d="M890 114V389"/>
+  <path class="dimension" d="M1060 114V381"/>
+  <text class="reading" x="832" y="251">⑤ 1844</text>
+  <text class="reading" x="1002" y="251">⑥ 1840</text>
+  <g fill="#924318"><circle cx="890" cy="398" r="5"/><circle cx="1060" cy="391" r="5"/></g>
+  <text class="point" x="910" y="384">A</text><text class="point" x="1080" y="377">B</text>
+  <text class="note" x="899" y="537">⑤ − ⑥ = +4 mm，图中放大了角度差</text>
+</svg>
