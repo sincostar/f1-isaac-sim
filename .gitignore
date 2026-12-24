@@ -19,6 +19,7 @@
 !/asset/README.md
 !/asset/build_cartons.py
 !/asset/build_table.py
+!/asset/render_table_previews.py
 !/asset/carton*/
 !/asset/table/
 !/asset/f1/

@@ -8,6 +8,17 @@
 | 722 mm | [table_722mm.usd](table_722mm.usd) | 与现有开箱工位的桌面等高，桌面宽度与原工位不同 |
 | 900 mm | [table_900mm.usd](table_900mm.usd) | 高位伸展状态 |
 
+| 605 mm 默认高度 | 722 mm 工位等高 | 900 mm 高位 |
+| :---: | :---: | :---: |
+| [![605 mm 手摇升降桌 Isaac Sim 渲染预览](previews/table_605mm.png)](table.usd) | [![722 mm 手摇升降桌 Isaac Sim 渲染预览](previews/table_722mm.png)](table_722mm.usd) | [![900 mm 手摇升降桌 Isaac Sim 渲染预览](previews/table_900mm.png)](table_900mm.usd) |
+
+预览图由 Isaac Sim 6.2.0 加载对应 USD 后使用 Replicator 实际渲染。点击图片可直接打开相应 USD 资产。重新生成预览时，在仓库根目录运行：
+
+```powershell
+$sim = 'C:\path\to\isaac-sim-6.2.0\python.bat'
+& $sim .\asset\render_table_previews.py
+```
+
 ## Asset specifications
 
 Reference `table.usd` into an Isaac Sim 6.2 stage. The binary USD has `/Table` as its default prim and uses meters, kilograms, and Z-up. Keep `textures/` next to the USD when moving the asset. The three 2048 × 1024 walnut maps are resolved relative to the USD.

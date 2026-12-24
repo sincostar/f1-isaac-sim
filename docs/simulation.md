@@ -24,6 +24,11 @@
 
 升降桌可单独引用。以下 F1 和 G2 工位仍使用原工作台。
 
+| [605 mm · 默认高度](../asset/table/table.usd) | [722 mm · 工位等高](../asset/table/table_722mm.usd) | [900 mm · 高位](../asset/table/table_900mm.usd) |
+| :---: | :---: | :---: |
+| [![605 mm 手摇升降桌 Isaac Sim 渲染预览](../asset/table/previews/table_605mm.png)](../asset/table/table.usd) | [![722 mm 手摇升降桌 Isaac Sim 渲染预览](../asset/table/previews/table_722mm.png)](../asset/table/table_722mm.usd) | [![900 mm 手摇升降桌 Isaac Sim 渲染预览](../asset/table/previews/table_900mm.png)](../asset/table/table_900mm.usd) |
+| 1200 × 600 mm 桌面 | 1200 × 600 mm 桌面 | 1200 × 600 mm 桌面 |
+
 ### 双臂开箱工位
 
 在 [F1 工位](../env/unboxing_workcell_f1_isaac.usd) 或 [G2 工位](../env/unboxing_workcell_g2_isaac.usd) 的 `Box` 节点切换 `cartonModel`，即可复现下列组合。两个工位均默认选用 `f5_rebound`。
