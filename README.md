@@ -4,7 +4,7 @@
 
 以 G2 和 F5 纸箱为例，用手机拍下工位，量出关键距离，再用两条提示词指导编程智能体在 Isaac Sim 中复原场景、编写能适应箱位变化的 Python 策略。
 
-[完整操作与提示词](docs/workcell-sop/README.md) · [测量数据样例](docs/workcell-sop/measurements.example.json) · [直接运行已有仿真](docs/simulation.md#启动)
+[完整操作与提示词](docs/workcell-sop/README.md) · [测量数据样例](docs/workcell-sop/measurements.example.json) · [直接运行已有仿真](docs/simulation.md#启动) · [F1 TCP 实时控制台](docs/tcp-control.md)
 
 ## 1 拍摄环境视频
 
@@ -49,3 +49,9 @@
 ---
 
 [资产与相机](asset/README.md) · [F1 / G2 预览与启动](docs/simulation.md) · [Ubuntu](docs/ubuntu.md) · [F1 控制 API](docs/control-api.md) · [实验复现](docs/experiments.md)
+
+## F1 TCP 实时仿真控制台
+
+在 Isaac Sim 中启动 `python.bat -m cap.tcp --gui`，通过 `http://127.0.0.1:8012/` 查看双臂状态并控制 TCP。控制台支持 MoveL / MoveJ、IK 预览、3D 手柄拖动、RGB-D 深度选点、点动、夹爪、示教录制和回放。执行控制命令前需先取得控制租约，运动会经过 IK、关节限位和工位碰撞检查，并以 PhysX 实测反馈确认到位。
+
+开箱策略记录和回放继续使用独立的 `http://127.0.0.1:8765/` 页面。两个页面互有导航入口，启动方法、交互说明和 2F 三维拖动验收清单见 [TCP 控制台使用说明](docs/tcp-control.md)。

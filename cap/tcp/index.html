@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>F1 / G2 · 双臂实验台</title>
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">{"imports":{"three":"/vendor/three.module.min.js"}}</script>
+</head><body>
+<header><h1><span>F1 / G2</span> 双臂实验台</h1>
+<div class="row"><i id="dot"></i><span id="status">正在连接</span><button id="claim">取得控制权</button><button id="stop">停止并保持</button><button class="danger" id="estop">急停 <kbd>Esc</kbd></button><button id="unlock" hidden>解除急停</button></div></header>
+<nav><a id="auto" href="http://127.0.0.1:8765/">自动开箱</a><button data-tab="control" class="selected">TCP 实时控制</button><button data-tab="teach">示教与回放</button><button data-tab="system">系统状态</button><small>仅仿真 · Isaac Sim 6.2</small></nav>
+<main><div class="summary"><b id="stage">F1 工位</b><span id="phase">启动中</span><span id="time">—</span><span id="feedback">等待 PhysX 数据</span></div>
+<div class="layout"><div>
+<section class="panel">
+<div class="row"><h2>工位视图</h2><button id="live" class="selected">实时全景</button><button id="model">3D 拖动</button><small id="fps"></small></div>
+<div id="screen"><div id="viewport" hidden></div><img id="overview" data-camera="overview" alt="正在等待 Isaac Sim 全景"><div id="tools" hidden><select id="gizmo"><option value="translate">平移</option><option value="rotate">旋转</option></select><button id="focus">聚焦 TCP</button><button id="resetView">全身</button></div></div>
+<small id="hint">点击头部或腕部画面读取深度，目标将填入 World 坐标。</small>
+<div class="cameras"><figure><img data-camera="head" alt="等待头部相机"><figcaption>头部 RGB-D</figcaption></figure><figure><img data-camera="left" alt="等待左腕相机"><figcaption>左腕 RGB-D</figcaption></figure><figure><img data-camera="right" alt="等待右腕相机"><figcaption>右腕 RGB-D</figcaption></figure></div></section>
+<section class="panel"><div class="row"><h2>双臂实测关节</h2><small>关节角 ° · 夹爪行程 %</small></div><div class="two" id="joints"></div></section>
+</div><div>
+<section class="panel" id="control">
+<div class="row"><h2>末端控制</h2><select id="arm"><option value="l">左臂</option><option value="r">右臂</option><option value="pair">双臂独立</option><option value="sync">双臂同步</option><option value="rigid">保持相对位姿</option></select><button id="actual">读取当前</button></div>
+<div class="three"><label>参考系<select id="frame"><option value="base">Base</option><option value="world">World</option><option value="tool">Tool</option></select></label>
+<label>控制点<select id="tcp"><option value="policy">指尖 TCP</option><option value="link7">腕部 link7</option><option value="flange">法兰</option><option value="contact">接触中心</option><option value="custom">自定义</option></select></label>
+<label>姿态表示<select id="orient"><option value="rpy">RPY °</option><option value="quat">XYZW</option><option value="rotvec">旋转向量 °</option></select></label></div>
+<div class="row" id="customRow" hidden><input id="custom" value="78.35,-25.5,252.5" aria-label="相对腕部偏移，毫米"><button id="offset">应用偏移 mm</button></div>
+<div class="three"><label>输入<select id="mode"><option value="abs">绝对目标</option><option value="rel">相对增量</option></select></label><label>控制量<select id="part"><option value="all">完整位姿</option><option value="position">仅位置</option><option value="rotation">仅姿态</option></select></label><label>轨迹<select id="motion"><option>MoveL</option><option>MoveJ</option></select></label></div>
+<div id="fields"></div>
+<div class="row"><label class="flex">速度 <output id="rate">20%</output><input type="range" min="1" max="100" value="20" id="speed"></label><label>肘部 J3 偏好 °<input type="number" id="elbow" min="-45" max="45" value="0"></label></div>
+<div class="two"><button id="preview">IK 预览</button><button class="primary" id="move">执行运动</button></div>
+<hr><div class="row"><h2>点动</h2><select id="mm" aria-label="平移步长"><option>0.1 mm</option><option>1 mm</option><option selected>5 mm</option><option>10 mm</option><option>50 mm</option></select><select id="deg" aria-label="旋转步长"><option>0.1°</option><option selected>1°</option><option>5°</option><option>10°</option><option>30°</option></select></div>
+
+<div class="jogs"><div><button data-jog="x,-1">X−</button><button data-jog="y,1">Y+</button><button data-jog="x,1">X+</button><button data-jog="y,-1">Y−</button></div><div><button data-jog="z,1">Z+</button><button data-jog="rx,1">Rx+</button><button data-jog="ry,1">Ry+</button><button data-jog="rz,1">Rz+</button><button data-jog="z,-1">Z−</button></div></div><small>键盘 A/D、S/W、Q/E 沿参考坐标系平移</small>
+<small>松开即停。平移 A/D、S/W、Q/E</small>
+<div class="row"><label class="flex">夹爪开度 <output id="pct">0%</output><input type="range" min="0" max="100" value="0" id="grip"></label><button id="applyGrip">应用夹爪</button></div>
+</section>
+<section id="teach" class="panel" hidden><h2>示教点与连续轨迹</h2>
+<p>保存双臂 TCP、全部关节、夹爪和当前相机帧。回放使用实测关节序列。</p>
+<div class="row"><input id="name" placeholder="示教点名称" maxlength="64"><button class="primary" id="save">添加当前点</button></div>
+<div id="points"></div><button id="play">顺序回放</button><hr>
+<div class="row"><button id="record">开始录制</button><button id="track">回放轨迹</button><span id="samples"></span></div>
+<p>新录制会替换上次轨迹，请先导出需要保留的记录。</p>
+<div class="row">导出 <a download href="/teach.json">JSON</a><a download href="/teach.csv">CSV</a><a download href="/teach.npz">NPZ</a></div>
+</section>
+<section id="system" class="panel" hidden><h2>仿真工位</h2>
+<div class="row"><select id="scene"><option value="f5">F5 开箱工位</option><option value="f4">F4 开箱工位</option><option value="f2s">F2S 开箱工位</option><option value="table">桌面操作</option><option value="empty">空场景</option></select><select id="physics"><option value="fixed">固定纸箱</option><option value="free">自由纸箱</option></select></div>
+<div class="row"><button id="reload">加载 / 重置场景</button><button id="home">机器人复位</button><button id="box">纸箱复位</button></div><hr>
+<h2>躯干关节 °</h2><p>默认锁定，手动调节后锁定在新位置。</p><div id="body"></div><div class="row"><button id="bodyRead">读取当前</button><button id="bodyApply">执行躯干调整</button></div>
+<hr><div id="sys"></div></section>
+<section class="panel"><div class="row"><h2>运动反馈</h2><small id="clearance">等待预检</small></div><div id="errors"></div><div id="log" role="status"></div></section>
+</div></div></main>
+<script type="module" src="/app.js"></script></body></html>
