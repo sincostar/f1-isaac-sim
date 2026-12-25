@@ -1,6 +1,7 @@
 """Only this thread may access PhysX, USD and Replicator."""
 from collections import deque
 import json
+from pathlib import Path
 from queue import Empty
 import time
 import traceback
@@ -11,10 +12,41 @@ from scipy.spatial.transform import Rotation as R
 from cap.environment.runtime import Workcell, DT
 from cap.robot.profiles import get_profile, ROOT
 from .display import Display
-from .motion import plan, trajectory, tcp, pack, errors, guard, vector
+from .motion import plan, trajectory, tcp, tcp_frame, pack, errors, guard, vector
 from .teach import Teach
 
 ROWS = np.array([0],np.int32)
+USD_FROM_OPTICAL = np.diag([1, -1, -1])
+CAMERA_CALIBRATION = Path(__file__).with_name('f1_wrist_camera.json')
+
+
+def wrist_camera_frames(stage, profile):
+    """Read the optical frames in link7 coordinates from the current stage."""
+    cache = UsdGeom.XformCache()
+    bodies = profile.robot_root + '/Bodies/'
+    frames = {}
+    calibration = None
+    for name in ('left', 'right'):
+        side = name[0]
+        wrist = stage.GetPrimAtPath(bodies + profile.wrist_link_name(side))
+        camera_path = profile.camera_specs[name][0]
+        camera = stage.GetPrimAtPath(camera_path)
+        wrist_from_world = cache.GetLocalToWorldTransform(wrist).GetInverse()
+        if camera and camera.IsActive() and camera.IsA(UsdGeom.Camera):
+            # USD uses row vectors. Transpose before applying the optical basis change.
+            matrix = np.asarray(cache.GetLocalToWorldTransform(camera) * wrist_from_world).T
+        else:
+            if calibration is None:
+                calibration = json.loads(CAMERA_CALIBRATION.read_text(encoding='utf8'))['cameras']
+            mount = stage.GetPrimAtPath(bodies + profile.camera_link_names(side)[0])
+            if not mount or not mount.IsActive():
+                matrix = np.asarray(calibration[name]['link7_T_optical'])
+                frames[side] = matrix[:3, 3].copy(), R.from_matrix(matrix[:3, :3])
+                continue
+            wrist_from_mount = np.asarray(cache.GetLocalToWorldTransform(mount) * wrist_from_world).T
+            matrix = wrist_from_mount @ np.asarray(calibration[name]['local'])
+        frames[side] = matrix[:3, 3].copy(), R.from_matrix(matrix[:3, :3] @ USD_FROM_OPTICAL)
+    return frames
 
 
 class Console:
@@ -29,7 +61,7 @@ class Console:
         self.goal,self.paths = {},{}
         self.clearance = None
         self.selected = 'policy'
-        self.offsets = {s:np.array(self.env.profile.wrist_to_tip_m[s]) for s in 'lr'}
+        self.custom_offset = None
         self.load('f5','fixed')
 
     def load(self,scene,physics):
@@ -75,6 +107,8 @@ class Console:
         rates = {j['usd_name']:j['limits']['velocity'] for j in mapping['joints'].values()}
         self.velocity = np.array([min(rates.get(n,1.),1.3) for n in r.names])
         stage = self.env.ctx.get_stage()
+        self.camera_frames = wrist_camera_frames(stage, profile)
+        self.frames = self.tcp_frames(self.selected, self.custom_offset)
         self.table = []
         if scene!='empty':
             top = stage.GetPrimAtPath(profile.workcell_root+'/Workcell/Worktable/TableTop')
@@ -88,8 +122,26 @@ class Console:
         self.fault = False
         print('TCP ready',scene,self.physics,len(self.hub.mesh),flush=True)
 
+    def tcp_frames(self, selected, custom=None):
+        if selected == 'camera':
+            return self.camera_frames
+        if selected not in ('policy', 'link7', 'flange', 'contact', 'custom'):
+            raise ValueError('未知 TCP 控制点')
+        frames = {}
+        for side in 'lr':
+            tip = self.robot.tips[side]
+            offset = dict(policy=tip, contact=[.052, tip[1], .2525], link7=[0, 0, 0],
+                          flange=[0, 0, .1105], custom=custom)[selected]
+            frames[side] = tcp_frame(offset)
+        if selected == 'custom':
+            offset = frames['l'][0]
+            if np.linalg.norm(offset) > 1:
+                raise ValueError('偏移上限 1 m')
+            frames['r'] = tcp_frame([offset[0], abs(offset[1]), offset[2]])
+        return frames
+
     def poses(self,links):
-        return {s:tcp(links[self.robot.wrist[s]],self.offsets[s]) for s in 'lr'}
+        return {s:tcp(links[self.robot.wrist[s]],self.frames[s]) for s in 'lr'}
 
     def state(self):
         r = self.robot
@@ -102,7 +154,10 @@ class Console:
             q=q.tolist(),links=links.tolist(),base=links[r.links.index('base_link')].tolist(),
             names=r.names,arms=r.arm,body=self.body,limits=r.limits.tolist(),
             grip={s:float(np.clip(q[r.grip[s]]/r.limits[r.grip[s],1]*100,0,100)) for s in 'lr'},
-            tcp=self.selected,offsets={s:v.tolist() for s,v in self.offsets.items()},
+            tcp=self.selected,offsets={s:f[0].tolist() for s,f in self.frames.items()},
+            tcp_rotations={s:f[1].as_quat().tolist() for s,f in self.frames.items()},
+            tcp_convention='optical_z_forward_x_right_y_down' if self.selected=='camera' else 'link7_aligned',
+            cameras=list(self.hub.frames),
             tips={s:pack(p) for s,p in poses.items()},targets={s:pack(p) for s,p in self.goal.items()},
             paths=self.paths,errors={s:errors(poses[s],g) for s,g in self.goal.items()},
             clearance=self.clearance,recording=self.teach.recording,samples=len(self.teach.samples),
@@ -203,18 +258,11 @@ class Console:
         elif op=='home':
             self.joint_move(q,self.home,speed)
         elif op=='tcp':
-            selected = c['key']
-            offsets = {}
-            for s in 'lr':
-                tip = np.array(r.tips[s])
-                v = dict(policy=tip,contact=[.052,tip[1],.2525],link7=[0,0,0],flange=[0,0,.1105],
-                         custom=c.get('offset'))[selected]
-                if selected=='custom' and s=='r':
-                    v=[v[0],abs(v[1]),v[2]]
-                offsets[s] = vector(v,3)
-                if np.linalg.norm(offsets[s])>1:
-                    raise ValueError('偏移上限 1 m')
-            self.selected,self.offsets = selected,offsets
+            selected = c.get('key')
+            frames = self.tcp_frames(selected, c.get('offset'))
+            if selected == 'custom':
+                self.custom_offset = frames['l'][0].copy()
+            self.selected, self.frames = selected, frames
             self.mark({},{},None)
         elif op in ('body','grip'):
             end = q.copy()
@@ -237,7 +285,7 @@ class Console:
                 dt = x['t']-rows[i-1]['t'] if c['track'] and i else 0
                 self.playback.append((np.array(x['q']),100 if dt else x['speed'],dt))
         elif op in ('move','preview','drag'):
-            qs,goal,paths,minimum,distance = plan(r,links,q,self.offsets,c,self.obstacles(),self.hub.stop.is_set)
+            qs,goal,paths,minimum,distance = plan(r,links,q,self.frames,c,self.obstacles(),self.hub.stop.is_set)
             self.mark(goal,paths,minimum)
             self.settle = 0
             if op!='preview':

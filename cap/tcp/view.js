@@ -8,9 +8,9 @@ export function create(host, onDrag) {
   const canvas=renderer.domElement;
   host.replaceChildren(canvas);
   const scene=new T.Scene(), camera=new T.PerspectiveCamera(42,1,.01,20);
-  scene.background=new T.Color(0x182529);
+  scene.background=new T.Color(0x141c20);
   camera.up.set(0,0,1);
-  const grid=new T.GridHelper(6,60,0x598077,0x304346);
+  const grid=new T.GridHelper(6,60,0x4d7369,0x28363b);
   grid.rotation.x=Math.PI/2;
   scene.add(grid,new T.HemisphereLight(0xe4f6ff,0xd4e4e0,1.8));
   const light=new T.DirectionalLight(0xfff4e4,2.1);
@@ -55,7 +55,7 @@ export function create(host, onDrag) {
         color:i%4===0?0x65818b:0xc2d5d4,metalness:.18,roughness:.65,side:T.DoubleSide
       })));
     }
-    if(window.latestTcpState)update(window.latestTcpState,window.latestTcpArm,window.latestTcpMode,window.latestTcpLocal);
+    if(latest)update(...latest);
   }).catch(error=>onDrag?.error?.(error));
   const axes={},goals={},paths={};
   for(const s of 'lr'){
@@ -72,11 +72,14 @@ export function create(host, onDrag) {
     camera.updateProjectionMatrix();
   }).observe(host);
   let key='';
+  let latest;
   function pose(object,a){
     object.position.fromArray(a);
     object.quaternion.fromArray(a,3);
   }
   function update(data,side,mode,local){
+    if(!data?.links || !data.tips)return;
+    latest=[data,side,mode,local];
     if(!host.clientWidth)return;
     groups.forEach((g,i)=>pose(g,data.links[i]));
     for(const s of 'lr'){

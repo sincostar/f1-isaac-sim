@@ -23,9 +23,18 @@ def pack(pose):
     return [*p.tolist(), *r.as_quat().tolist()]
 
 
-def tcp(tf, offset):
+def tcp_frame(spec):
+    """Accept a link7-local translation or a (translation, Rotation) frame."""
+    if isinstance(spec, tuple) and len(spec) == 2 and isinstance(spec[1], R):
+        offset, local_rot = spec
+        return vector(offset, 3), local_rot
+    return vector(spec, 3), R.identity()
+
+
+def tcp(tf, frame):
     p, r = unpack(tf)
-    return p + r.apply(offset), r
+    offset, local_rot = tcp_frame(frame)
+    return p + r.apply(offset), r * local_rot
 
 
 def interpolate(a, b, t):
@@ -74,15 +83,17 @@ def targets(cmd, start, base):
 
 def solve(robot, side, goal, q, ref, links, offset, elbow):
     """Damped spatial Jacobian with a weak J3 null-space preference."""
+    offset, local_rot = tcp_frame(offset)
     arm = robot.arm[side]
     lo, hi = robot.limits[arm].T
     for k in range(32):
         points, rots, axes, pivots, _, _ = robot._state_at(side, q, ref, links)
         wrist = robot.wrist[side]
         rot = rots[wrist]
+        tcp_rot = rot * local_rot
         tip = points[wrist]+rot.apply(offset)
         dp = goal[0]-tip
-        dr = (goal[1]*rot.inv()).as_rotvec()
+        dr = (goal[1]*tcp_rot.inv()).as_rotvec()
         if np.linalg.norm(dp)<.000022 and np.linalg.norm(dr)<.00015 and (not elbow or k>=3):
             return
         jac = np.vstack((np.cross(axes, tip-np.asarray(pivots)).T, .25*np.asarray(axes).T))
@@ -116,7 +127,8 @@ def guard(robot, q, ref, links, obstacles, body=None):
 
 
 def plan(robot, links, ref, offsets, cmd, obstacles, cancelled):
-    start = {s:tcp(links[robot.wrist[s]], offsets[s]) for s in 'lr'}
+    frames = {s:tcp_frame(offsets[s]) for s in 'lr'}
+    start = {s:tcp(links[robot.wrist[s]], frames[s]) for s in 'lr'}
     goal = targets(cmd,start,unpack(links[robot.links.index('base_link')]))
     linear = cmd['motion']=='MoveL' or cmd['arm']=='rigid'
     elbow = float(cmd.get('elbow',0))
@@ -133,7 +145,7 @@ def plan(robot, links, ref, offsets, cmd, obstacles, cancelled):
         if cmd['arm']=='rigid':
             step['r'] = follow(start['l'],step['l'],start['r'],True)
         for s in goal:
-            solve(robot,s,step[s],q,ref,links,offsets[s],elbow*i/n)
+            solve(robot,s,step[s],q,ref,links,frames[s],elbow*i/n)
         prev = qs[-1]
         span = np.max(np.abs(q-prev))
         if span > (.35 if linear else np.pi/2):
@@ -146,7 +158,7 @@ def plan(robot, links, ref, offsets, cmd, obstacles, cancelled):
                 for s in goal:
                     p,r,*_ = robot._state_at(s,sample,ref,links)
                     w = robot.wrist[s]
-                    paths[s].append((p[w]+r[w].apply(offsets[s])).tolist())
+                    paths[s].append((p[w]+r[w].apply(frames[s][0])).tolist())
         qs.append(q)
         if linear:
             for s in goal:

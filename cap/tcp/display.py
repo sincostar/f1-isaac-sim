@@ -2,6 +2,7 @@
 from collections import deque
 import struct
 import time
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -40,7 +41,20 @@ class Display:
         stage = env.ctx.get_stage()
         if not hub.mesh:
             hub.mesh = mesh_data(stage,env.robot)
-        self.rec = CameraRecorder(stage,DATA,1,profile=env.profile) if enabled else None
+        self.rec = None
+        if enabled:
+            profile = env.profile
+            specs = {}
+            for name, spec in profile.camera_specs.items():
+                prim = stage.GetPrimAtPath(spec[0])
+                if prim and prim.IsActive() and prim.IsA(UsdGeom.Camera):
+                    specs[name] = spec
+            if specs != profile.camera_specs:
+                # Missing cameras still have a calibrated TCP, but cannot stream RGB-D.
+                profile = SimpleNamespace(camera_specs=specs, name=profile.name,
+                    display_name=profile.display_name, workcell_root=profile.workcell_root,
+                    monitor_camera_pose=profile.monitor_camera_pose)
+            self.rec = CameraRecorder(stage,DATA,1,profile=profile)
         self.history = deque(maxlen=16)
         self.axes, self.goals, self.paths = {},{},{}
         for s in 'lr':
@@ -78,9 +92,9 @@ class Display:
                 ball.MakeInvisible()
                 curve.MakeInvisible()
 
-    def render(self,poses):
+    def render(self,tcp_poses):
         for (s,i),curve in self.axes.items():
-            p,r = poses[s]
+            p,r = tcp_poses[s]
             curve.GetPointsAttr().Set([p.tolist(),(p+.075*r.as_matrix()[:,i]).tolist()])
         env = self.env
         env.physx.update_transformations(True,True,False)
@@ -109,8 +123,8 @@ class Display:
 
     def pick(self,cmd):
         data = dict(self.history).get(cmd['seq'])
-        if not data:
-            raise ValueError('画面已过期，请重新选点')
+        if not data or cmd['camera'] not in data:
+            raise ValueError('深度画面不可用，请重新选点')
         d,(fx,fy,cx,cy),dist,tf = data[cmd['camera']]
         x,y = int(cmd['u']*d.shape[1]), int(cmd['v']*d.shape[0])
         if not (0<=x<d.shape[1] and 0<=y<d.shape[0] and .03<d[y,x]<6):
