@@ -4,6 +4,8 @@
 
 [![F1、G2 与三种纸箱的工位总览](../docs/workcells.jpg)](../docs/workcells.jpg)
 
+[F5、F4、F2S 纸箱资产与贴图索引](carton/README.md) · [变体选择与运行示例](carton/README.md#运行与校验)
+
 | 资产入口 | USD 根节点 | 内容 |
 | --- | --- | --- |
 | [f1/f1.usd](f1/f1.usd) | `/F1` | F1 机器人、AR10 双臂、夹爪和三路 RGB-D 相机 |

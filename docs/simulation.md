@@ -8,6 +8,8 @@
 
 以下图片从仓库的 USD 场景渲染。点击图片查看高清图，点击型号打开对应资产。纸箱采用相同的取景比例，尺寸按长 × 宽 × 高标注。
 
+[纸箱贴图、接触形状与填充物](../asset/carton/README.md) · [运行与校验](../asset/carton/README.md#运行与校验)
+
 | [F5](../asset/carton_rebound/carton.usda) | [F4](../asset/carton_f4_rebound/carton.usda) | [F2S](../asset/carton_f2s_rebound/carton.usda) |
 | :---: | :---: | :---: |
 | [![F5 纸箱](previews/f5.jpg)](previews/f5.jpg) | [![F4 纸箱](previews/f4.jpg)](previews/f4.jpg) | [![F2S 纸箱](previews/f2s.jpg)](previews/f2s.jpg) |

@@ -48,7 +48,7 @@
 
 ---
 
-[资产与相机](asset/README.md) · [F1 / G2 预览与启动](docs/simulation.md) · [Ubuntu](docs/ubuntu.md) · [F1 控制 API](docs/control-api.md) · [实验复现](docs/experiments.md)
+[F5、F4、F2S 纸箱资产](asset/carton/README.md) · [资产与相机](asset/README.md) · [F1 / G2 预览与启动](docs/simulation.md) · [Ubuntu](docs/ubuntu.md) · [F1 控制 API](docs/control-api.md) · [实验复现](docs/experiments.md)
 
 ## F1 TCP 实时仿真控制台
 
