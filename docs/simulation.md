@@ -1,20 +1,25 @@
 # F1 / G2 仿真资产与启动说明
 
-[回到项目首页](../README.md) · [从环境视频到开箱策略](workcell-sop/README.md)
+[项目首页](../README.md) · [纸箱选型](#纸箱选型) · [启动](#启动) · [切换纸箱变体](#切换纸箱变体) · [从环境视频到开箱策略](workcell-sop/README.md)
 
 在 NVIDIA Isaac Sim 6.2.0 中复现 F1、G2 双臂开箱工位。仓库包含两个可直接加载的 USD 场景、F5/F4/F2S 纸箱、纹理和标定、固定版本的控制策略、RGB-D 纸箱分割模型和本地实验台。
 
 ## 三维资产与工位预览
 
-以下图片从仓库的 USD 场景渲染。点击图片查看高清图，点击型号打开对应资产。纸箱采用相同的取景比例，尺寸按长 × 宽 × 高标注。
+### 纸箱选型
 
-[纸箱贴图、接触形状与填充物](../asset/carton/README.md) · [运行与校验](../asset/carton/README.md#运行与校验)
+三种纸箱均采用 6 mm 纸板和四片可动盖板。下图按相同比例展示 `kraft_tape_slit` 外观，尺寸为箱身长 × 宽 × 高。点击图片可放大，点击参数名可查看对应 USD。
 
-| [F5](../asset/carton_rebound/carton.usda) | [F4](../asset/carton_f4_rebound/carton.usda) | [F2S](../asset/carton_f2s_rebound/carton.usda) |
+| F5 | F4 | F2S |
 | :---: | :---: | :---: |
-| [![F5 纸箱](previews/f5.jpg)](previews/f5.jpg) | [![F4 纸箱](previews/f4.jpg)](previews/f4.jpg) | [![F2S 纸箱](previews/f2s.jpg)](previews/f2s.jpg) |
+| [![F5 牛皮纸胶带箱](previews/cartons/f5.jpg)](previews/cartons/f5.jpg) | [![F4 牛皮纸胶带箱](previews/cartons/f4.jpg)](previews/cartons/f4.jpg) | [![F2S 牛皮纸胶带箱](previews/cartons/f2s.jpg)](previews/cartons/f2s.jpg) |
 | 400 × 300 × 300 mm | 400 × 300 × 200 mm | 200 × 200 × 150 mm |
-| `f5_rebound` | `f4_rebound` | `f2s_rebound` |
+| 回弹版 [`f5_rebound`](../asset/carton_rebound/carton.usda) | 回弹版 [`f4_rebound`](../asset/carton_f4_rebound/carton.usda) | 回弹版 [`f2s_rebound`](../asset/carton_f2s_rebound/carton.usda) |
+| 弹簧版 [`original`](../asset/carton/carton.usd) | 弹簧版 [`f4_original`](../asset/carton_f4/carton.usd) | 弹簧版 [`f2s_original`](../asset/carton_f2s/carton.usd) |
+
+**使用 `--attempts` 时请选择回弹版。** F5 的弹簧版参数保留为 `original`。单独迁移纸箱时，请一并复制对应的 `textures/` 目录和回弹层依赖，详见[纸箱资产与下载说明](../asset/carton/README.md#选箱与下载)。
+
+### 双臂机器人
 
 | [F1 机器人](../asset/f1/f1.usd) | [G2 机器人](../asset/g2/g2.usd) |
 | :---: | :---: |
@@ -33,7 +38,7 @@
 
 ### 双臂开箱工位
 
-在 [F1 工位](../env/unboxing_workcell_f1_isaac.usd) 或 [G2 工位](../env/unboxing_workcell_g2_isaac.usd) 的 `Box` 节点切换 `cartonModel`，即可复现下列组合。两个工位均默认选用 `f5_rebound`。
+在 [F1 工位](../env/unboxing_workcell_f1_isaac.usd) 或 [G2 工位](../env/unboxing_workcell_g2_isaac.usd) 的 `Box` 节点切换 `cartonModel`，即可复现下列组合。两个工位的 USD 默认选用 `f5_rebound`。下图展示默认的无贴图外观 `legacy_plain`。要使用上方的牛皮纸胶带外观，请参见[切换纸箱变体](#切换纸箱变体)。
 
 | F5 | F4 | F2S |
 | :---: | :---: | :---: |
@@ -42,7 +47,7 @@
 | [![G2 与 F5 纸箱工位](previews/g2_f5.jpg)](previews/g2_f5.jpg) | [![G2 与 F4 纸箱工位](previews/g2_f4.jpg)](previews/g2_f4.jpg) | [![G2 与 F2S 纸箱工位](previews/g2_f2s.jpg)](previews/g2_f2s.jpg) |
 | G2 × F5 | G2 × F4 | G2 × F2S |
 
-[预览图生成方法](experiments.md#渲染预览图) · [资产与相机索引](../asset/README.md)
+[机器人与工位预览图生成方法](experiments.md#渲染预览图) · [资产与相机索引](../asset/README.md)
 
 ## 启动
 
@@ -67,7 +72,44 @@ $sim = 'C:\path\to\isaac-sim-6.2.0\python.bat'
 & $sim .\run_cap.py --robot g2 --carton f5_rebound --attempts --policy .\policies\g2.json --episodes 1 --camera-hz 0 --no-ros-env
 ```
 
-`f5_rebound`、`f4_rebound`、`f2s_rebound` 分别是三种分段回弹纸箱，供视觉试探使用。G2 省略 `--attempts` 可运行几何基线。命令默认使用 `--mode eval` 和 `--seed 7`。进程退出码正常表示批次结束，每回合是否达标请查看 `runs/<运行编号>/live.json` 中的 `history[].success`。
+G2 省略 `--attempts` 可运行几何基线。命令默认使用 `--mode eval` 和 `--seed 7`。省略 `--carton` 时，运行器优先读取实验台保存的箱型，未保存时使用 `f5_rebound`。复现实验时建议显式指定箱型。
+
+### 切换纸箱变体
+
+先用 `--carton` 选择[纸箱选型表](#纸箱选型)中的型号与铰链，再按需指定外观、接触形状和填充物。在 Isaac Sim 界面中，这四项都位于工位的 `Workcell/Box` 节点。单独打开纸箱时，后三项位于 `/Carton` 根节点。
+
+| 设置 | 命令行参数 | USD 变体集 | 默认值 |
+| --- | --- | --- | --- |
+| 外观 | `--carton-appearance` | `cartonAppearance` | `legacy_plain`，无贴图 |
+| 接触形状 | `--carton-contact` | `cartonContact` | `legacy_contact`，平板 |
+| 填充物 | `--carton-contents` | `cartonContents` | `empty`，空箱 |
+
+**外观** 除默认值外还可选以下六种。预览使用 F5 的 USD 网格、UV 和基础色贴图，便于比较图案。胶带反光和纸面凹凸效果请在仿真中查看。启用 `--visual-stress` 时需保持 `legacy_plain`。
+
+| 干净牛皮纸 | 预切牛皮纸胶带 | 透明胶带 |
+| :---: | :---: | :---: |
+| [![干净牛皮纸](previews/cartons/kraft_clean.jpg)](previews/cartons/kraft_clean.jpg) | [![预切牛皮纸胶带](previews/cartons/f5.jpg)](previews/cartons/f5.jpg) | [![透明胶带](previews/cartons/clear_tape_glare.jpg)](previews/cartons/clear_tape_glare.jpg) |
+| `kraft_clean` | `kraft_tape_slit` | `clear_tape_glare` |
+| **密集贴标** | **磨损与积灰** | **贴标、磨损与透明胶带** |
+| [![密集贴标](previews/cartons/heavy_stickers.jpg)](previews/cartons/heavy_stickers.jpg) | [![磨损与积灰](previews/cartons/dusty_worn.jpg)](previews/cartons/dusty_worn.jpg) | [![组合外观](previews/cartons/stress_adversarial.jpg)](previews/cartons/stress_adversarial.jpg) |
+| `heavy_stickers` | `dusty_worn` | `stress_adversarial` |
+
+- **接触形状** 可改为 `tape_tabs`（胶带卷舌）、`warped_flaps`（翘曲盖板）或 `tabs_and_warp`（两者叠加）。仅改变胶带外观不会增加卷舌碰撞体。
+- **填充物** 可改为 `foam_and_wrap`（白色珍珠棉与红色气泡膜）或 `kraft_insert`（内盒与牛皮纸垫）。填充物固定在箱身上。
+
+下面两个示例沿用上文的 `$sim`。第一条让 F1 处理带卷舌和泡棉填充的 F4 贴标箱，第二条让 G2 处理带卷舌、翘曲盖板和内盒的 F2S 磨损箱。
+
+```powershell
+& $sim .\run_cap.py --robot f1 --attempts --carton f4_rebound --policy .\policies\f1.json `
+    --carton-appearance heavy_stickers --carton-contact tape_tabs --carton-contents foam_and_wrap `
+    --episodes 1 --camera-hz 0 --no-ros-env
+
+& $sim .\run_cap.py --robot g2 --attempts --carton f2s_rebound --policy .\policies\g2.json `
+    --carton-appearance dusty_worn --carton-contact tabs_and_warp --carton-contents kraft_insert `
+    --episodes 1 --camera-hz 0 --no-ros-env
+```
+
+### Ubuntu 与控制接口
 
 Ubuntu 本地启动可使用 `bash tools/run_f1_ubuntu.sh --gui`。脚本默认读取仓库同级的 `isaacsim-6.0.1/` 安装；其他位置通过 `ISAAC_SIM_ROOT` 指定。脚本仅为本次进程清理继承的 CUDA/Python 环境变量，避免系统 CUDA 库覆盖 Isaac Sim 随附版本。版本差异、依赖检查和回放命令见 [Ubuntu 启动说明](ubuntu.md)。
 
@@ -81,9 +123,19 @@ Ubuntu 本地启动可使用 `bash tools/run_f1_ubuntu.sh --gui`。脚本默认�
 python .\monitor.py
 ```
 
-运行时显示动作阶段、箱盖状态和回合结果。录制开启时可查看全景与三路机载视角。默认每仿真秒录制 5 组画面。输出保存在 `runs/`，受 Git 忽略。
+进程正常退出表示批次结束。请查看 `runs/<运行编号>/live.json` 中的 `history[].success` 判断各回合是否达标，`carton_appearance`、`carton_contact` 和 `carton_contents` 记录对应的变体选择。
+
+实验台显示动作阶段、箱盖状态和回合结果。录制开启时可查看全景与三路机载视角。默认每仿真秒录制 5 组画面。输出保存在 `runs/`，受 Git 忽略。
 
 ## 固化策略与验证
+
+在干净的仓库副本中执行以下命令，检查文件哈希、两个机器人工位，以及六个纸箱入口的纹理引用、尺寸、铰链和变体组合。
+
+```powershell
+& $sim .\tools\verify_snapshot.py --usd
+```
+
+每个入口有 7 种外观 × 4 种接触形状 × 3 种填充状态，共 84 组。六个入口合计 504 组。此检查验证 USD 能否加载和组合，开箱成功率需另行运行策略评估。
 
 - [策略参数](../policies/) 固定默认的躯干复位角 `lean`（度）和外盖切入偏移 `depth`（米）。策略动作由 Python 控制器生成。[ONNX 文件](../cap/robot/models/carton_seg.onnx) 是纸箱分割权重，运行不需要模型服务。
 - [策略与场景清单](../policies/SHA256SUMS) 固定三套控制器、共用代码、参数、模型、场景和运行资产的 SHA-256。克隆后可用 `python tools/verify_snapshot.py` 校验。
