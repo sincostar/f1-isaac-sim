@@ -13,6 +13,14 @@ ROOT, BOX, STAGE = _G2.workcell_root, _G2.box_path, _G2.stage_path
 REBOUND_CONFIG = Path(__file__).with_name("rebound.json")
 
 
+CARTON_APPEARANCES = (
+    "legacy_plain", "kraft_clean", "kraft_tape_slit", "clear_tape_glare",
+    "heavy_stickers", "dusty_worn", "stress_adversarial",
+)
+CARTON_CONTACTS = ("legacy_contact", "tape_tabs", "warped_flaps", "tabs_and_warp")
+CARTON_CONTENTS = ("empty", "foam_and_wrap", "kraft_insert")
+
+
 VISUAL_STRESS = {
     "white_carton_brown_table": ((.86, .86, .85), (.56, .34, .16)),
     "blue_carton_wood_table": ((.14, .30, .58), (.48, .31, .17)),
@@ -31,7 +39,10 @@ def set_appearance(stage, profile, carton_rgb, table_rgb):
 
 def load_scene(ctx, carton, config_path=REBOUND_CONFIG, box_offset=(0.0, 0.0, 0.0), profile=None,
                visual_stress="none", carton_physics="fixed", table_friction=.35,
-               carton_mass_scale=1., box_yaw_deg=0.):
+               carton_mass_scale=1., box_yaw_deg=0., carton_appearance="legacy_plain",
+               carton_contact="legacy_contact", carton_contents="empty"):
+    if visual_stress != "none" and carton_appearance != "legacy_plain":
+        raise ValueError("--visual-stress requires --carton-appearance legacy_plain")
     profile = profile or _G2
     if not ctx.open_stage(profile.stage_path.as_posix()):
         raise RuntimeError(f"Cannot open {profile.stage_path}")
@@ -43,6 +54,12 @@ def load_scene(ctx, carton, config_path=REBOUND_CONFIG, box_offset=(0.0, 0.0, 0.
         carton
     ):
         raise ValueError(f"Unknown carton variant: {carton}")
+    for key, value in (("cartonAppearance", carton_appearance),
+                       ("cartonContact", carton_contact),
+                       ("cartonContents", carton_contents)):
+        choices = box_prim.GetVariantSet(key)
+        if value not in choices.GetVariantNames() or not choices.SetVariantSelection(value):
+            raise ValueError(f"Unknown {key} {value!r} for {carton}")
     if is_rebound_carton(carton):
         # The standalone loop drives the same behavior at its explicit physics tick.
         box_prim.GetAttribute("omni:scripting:scripts").Set([])

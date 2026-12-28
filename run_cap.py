@@ -46,7 +46,12 @@ def sample_wrist_drift(seed, episode, mm, degrees):
 
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
-    from cap.environment.scene import VISUAL_STRESS
+    from cap.environment.scene import (
+        CARTON_APPEARANCES, CARTON_CONTACTS, CARTON_CONTENTS, VISUAL_STRESS,
+    )
+    parser.add_argument("--carton-appearance", choices=CARTON_APPEARANCES, default="legacy_plain")
+    parser.add_argument("--carton-contact", choices=CARTON_CONTACTS, default="legacy_contact")
+    parser.add_argument("--carton-contents", choices=CARTON_CONTENTS, default="empty")
     parser.add_argument("--perception", choices=("seg", "color"), default="seg")
     parser.add_argument("--visual-stress", choices=("none", *VISUAL_STRESS), default="none")
     parser.add_argument("--carton-physics", choices=("fixed", "free"), default="fixed")
@@ -100,6 +105,10 @@ def run():
     )
     parser.add_argument("--no-ros-env", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.visual_stress != "none" and args.carton_appearance != "legacy_plain":
+        parser.error("--visual-stress requires --carton-appearance legacy_plain")
+    carton_options = dict(carton_appearance=args.carton_appearance, carton_contact=args.carton_contact,
+                          carton_contents=args.carton_contents)
     for name in ("table_friction", "carton_mass_scale"):
         value = getattr(args, name)
         if not math.isfinite(value) or value <= 0:
@@ -111,7 +120,7 @@ def run():
     if stabilized:
         # Never fall through to the legacy simulator-observation interface.
         args.attempts = True
-    physics = dict(carton_physics=args.carton_physics, table_friction=args.table_friction,
+    physics = dict(**carton_options, carton_physics=args.carton_physics, table_friction=args.table_friction,
                    carton_mass_scale=args.carton_mass_scale, initial_box_yaw_deg=args.box_yaw_deg,
                    f1_policy="stabilized" if stabilized else "standard" if args.robot == "f1" else None,
                    requested_f1_policy=args.f1_policy)
@@ -339,7 +348,7 @@ def run():
                         hinge_seed,
                         torso_pitch=trial["lean"],
                         box_offset=box_offset,
-                        visual_stress=args.visual_stress,
+                        visual_stress=args.visual_stress, **carton_options,
                         carton_physics=args.carton_physics, table_friction=args.table_friction,
                         carton_mass_scale=args.carton_mass_scale, box_yaw_deg=args.box_yaw_deg,
                     )

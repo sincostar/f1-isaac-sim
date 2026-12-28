@@ -32,6 +32,7 @@ class Workcell:
         visual_stress="none",
         carton_physics="fixed", table_friction=.35, carton_mass_scale=1., box_yaw_deg=0.,
         stage_setup=None,
+        carton_appearance="legacy_plain", carton_contact="legacy_contact", carton_contents="empty",
     ):
         self.close()
         carton = canonical_carton(carton)
@@ -39,7 +40,8 @@ class Workcell:
         stage = load_scene(self.ctx, carton, box_offset=self.box_offset, profile=self.profile,
                            visual_stress=visual_stress, carton_physics=carton_physics,
                            table_friction=table_friction, carton_mass_scale=carton_mass_scale,
-                           box_yaw_deg=box_yaw_deg)
+                           box_yaw_deg=box_yaw_deg, carton_appearance=carton_appearance,
+                           carton_contact=carton_contact, carton_contents=carton_contents)
         if stage_setup is not None:
             stage_setup(stage)
         IsaacRobot.prepare_stage(stage, self.profile)

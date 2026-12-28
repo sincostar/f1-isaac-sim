@@ -28,21 +28,34 @@ def resize_mesh(prim, lower, upper):
     mesh.GetExtentAttr().Set([Gf.Vec3f(*lower), Gf.Vec3f(*upper)])
 
 
-def build_base(source, destination, code, dimensions, outer, inner):
-    from pxr import Gf, Sdf, Usd
-
+def legacy_layer(source):
+    """All generated geometry and materials live inside these three variant sets."""
+    from pxr import Sdf
     layer = Sdf.Layer.CreateAnonymous("carton.usda")
     layer.TransferContent(source)
+    root = layer.GetPrimAtPath("/Carton")
+    for key in ("cartonAppearance", "cartonContact", "cartonContents"):
+        if key in root.variantSets:
+            del root.variantSets[key]
+            del root.variantSelections[key]
+            root.variantSetNameList.RemoveItemEdits(key)
+    return layer
+
+
+def build_base(source, destination, code, dimensions, outer, inner, thickness=THICKNESS):
+    from pxr import Gf, Usd
+
+    layer = legacy_layer(source)
     stage = Usd.Stage.Open(layer)
     carton = stage.GetDefaultPrim()
     carton.SetCustomData({
         "cartonCode": code,
         "dimensionsM": Gf.Vec3d(*dimensions),
-        "thicknessM": THICKNESS,
+        "thicknessM": thickness,
     })
 
     length, width, height = dimensions
-    x, y, z, t = length / 2, width / 2, height / 2, THICKNESS / 2
+    x, y, z, t = length / 2, width / 2, height / 2, thickness / 2
     body = carton.GetChild("CartonBody")
     body_area = length * width + 2 * (length + width) * height
     body.GetAttribute("physics:mass").Set(round(0.35 * body_area / 0.54, 4))
@@ -62,9 +75,10 @@ def build_base(source, destination, code, dimensions, outer, inner):
         resize_mesh(panel, tuple(-v for v in half_size), half_size)
         panel.GetAttribute("xformOp:translate").Set(Gf.Vec3d(*center))
 
+    rim = height + (thickness + 0.0015)
     flaps = {
-        "OuterFrontFlap": ((x, -0.0018, height + 0.0075), (-x, 0), (x, outer), outer, length),
-        "OuterBackFlap": ((x, width + 0.0018, height + 0.0075), (-x, -outer), (x, 0), outer, length),
+        "OuterFrontFlap": ((x, -0.0018, rim), (-x, 0), (x, outer), outer, length),
+        "OuterBackFlap": ((x, width + 0.0018, rim), (-x, -outer), (x, 0), outer, length),
         "InnerLeftFlap": ((0, y, height), (0, -y), (inner, y), inner, width),
         "InnerRightFlap": ((length, y, height), (-inner, -y), (0, y), inner, width),
     }
@@ -75,7 +89,7 @@ def build_base(source, destination, code, dimensions, outer, inner):
         inertia_ratio = (mass / mass_attr.Get()) * (depth / 0.150) ** 2
         mass_attr.Set(mass)
         flap.GetAttribute("xformOp:translate").Set(Gf.Vec3d(*hinge))
-        resize_mesh(flap.GetChild(name + "Panel"), (*lower, 0), (*upper, THICKNESS))
+        resize_mesh(flap.GetChild(name + "Panel"), (*lower, 0), (*upper, thickness))
 
         joint = carton.GetChild("Hinges").GetChild(name)
         joint.GetAttribute("physics:localPos0").Set(Gf.Vec3f(*hinge))
@@ -91,13 +105,19 @@ def build_base(source, destination, code, dimensions, outer, inner):
             # Balance the panel's gravity moment at 10° with the F5 target of 29°.
             target = joint.GetAttribute(drive + "targetPosition").Get()
             angle = math.radians(rest)
-            arm = (depth * math.cos(angle) - THICKNESS * math.sin(angle)) / 2
+            arm = (depth * math.cos(angle) - thickness * math.sin(angle)) / 2
             stiffness = 9.81 * mass * arm / (target - rest)
+        elif code == "custom":
+            # The inner hinge can swing below horizontal. Preload only the
+            # custom spring to support the panel at zero degrees under gravity.
+            joint.GetAttribute(drive + "targetPosition").Set(9.81 * mass * depth / (2 * stiffness))
         stiffness_attr.Set(stiffness)
         damping_attr.Set(
             damping_attr.Get() * math.sqrt(stiffness / reference_stiffness * inertia_ratio)
         )
 
+    if destination is None:
+        return layer
     if not layer.Export(str(destination), args={"format": "usdc"}):
         raise RuntimeError(f"Cannot write {destination}")
 
@@ -130,6 +150,10 @@ def main():
             usd_dlls = os.add_dll_directory(str(usd / "bin"))
     try:
         from pxr import Sdf
+        if __package__:
+            from .build_carton_materials import upgrade_carton
+        else:
+            from build_carton_materials import upgrade_carton
 
         source_base = Sdf.Layer.FindOrOpen(str(ASSETS / "carton/carton.usd"))
         source_rebound = Sdf.Layer.FindOrOpen(str(ASSETS / "carton_rebound/carton.usda"))
@@ -138,7 +162,8 @@ def main():
             rebound = base.with_name(base.name + "_rebound")
             base.mkdir(exist_ok=True)
             rebound.mkdir(exist_ok=True)
-            build_base(source_base, base / "carton.usd", code, dimensions, outer, inner)
+            layer = build_base(source_base, None, code, dimensions, outer, inner)
+            upgrade_carton(base / "carton.usd", layer)
             build_rebound(source_rebound, rebound / "carton.usda", base.name)
     finally:
         if usd_dlls is not None:
