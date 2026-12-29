@@ -30,7 +30,7 @@ class IsaacRobot:
             if body.HasAPI(UsdPhysics.RigidBodyAPI):
                 PhysxSchema.PhysxContactReportAPI.Apply(body).CreateThresholdAttr(0)
 
-    def __init__(self, stage, view, torso_pitch, advance, profile=None):
+    def __init__(self, stage, view, torso_pitch, advance, profile=None, *, torso_posture=None):
         self.profile = profile = profile or get_profile("g2")
         self.tips = profile.wrist_to_tip_m
         self.tool_rotation = Rotation.from_matrix(profile.tool_rotation_in_wrist)
@@ -52,8 +52,16 @@ class IsaacRobot:
         pitch_index = self.names.index(self.profile.torso_pitch_joint)
         self.limits = self.robot.get_dof_limits()[0].copy()
         pitch = profile.default_pitch if torso_pitch is None else torso_pitch
-        if not profile.preserve_ready_pose or pitch != profile.default_pitch:
+        if torso_posture is not None:
+            for name, degrees in torso_posture.items():
+                index = self.names.index(name)
+                target = math.radians(degrees)
+                if not self.limits[index, 0] <= target <= self.limits[index, 1]:
+                    raise ValueError(f"Reset target for {name} exceeds its USD joint limits")
+                positions[0, index] = target
+        elif not profile.preserve_ready_pose or pitch != profile.default_pitch:
             positions[0, pitch_index] = np.clip(math.radians(pitch), *self.limits[pitch_index])
+        if torso_posture is not None or not profile.preserve_ready_pose or pitch != profile.default_pitch:
             self.robot.set_dof_positions(positions, ROWS)
             self.robot.set_dof_velocities(np.zeros_like(positions), ROWS)
         self.target = self.robot.get_dof_position_targets().copy()
@@ -110,6 +118,39 @@ class IsaacRobot:
         self.envelope_overlaps = {}
         self.bounds_local = {}
         self.sphere_local = self._collision_spheres(stage)
+
+    def lowered_f1_posture(self, stage, drop_m):
+        """Lower the F1 shoulder frame while holding its orientation."""
+        names = ("body_joint_1", "body_joint_2", self.profile.torso_pitch_joint)
+        indices = [self.names.index(name) for name in names]
+        ready = self.joint_positions()[indices].astype(float)
+        links = self.robot.get_link_transforms()[0]
+        pivots = []
+        for name in names:
+            joint = UsdPhysics.RevoluteJoint.Get(stage, f"{self.profile.robot_root}/Joints/{name}")
+            child = joint.GetBody1Rel().GetTargets()[0].name
+            transform = links[self.links.index(child)]
+            pivots.append(transform[:3] + Rotation.from_quat(transform[3:]).apply(
+                np.asarray(joint.GetLocalPos1Attr().Get())))
+        lower_link, upper_link = np.diff(pivots, axis=0)
+        desired = lower_link + upper_link - [0., 0., drop_m]
+
+        def error(delta):
+            # Joint 1 rotates about +X in the workcell. Joints 2 and 3
+            # rotate about -X, so delta[0]-delta[1] preserves upper-body pitch.
+            position = (Rotation.from_euler("x", delta[0]).apply(lower_link) +
+                        Rotation.from_euler("x", delta[0] - delta[1]).apply(upper_link))
+            return (position - desired)[1:] * [1., 3.]
+
+        margin = math.radians(1.)
+        low, high = self.limits[indices[:2]].T
+        bounds = low + margin - ready[:2], high - margin - ready[:2]
+        delta = least_squares(error, np.clip([0., 0.], *bounds), bounds=bounds).x
+        posture = np.rad2deg(ready + [*delta, delta[0] - delta[1]])
+        low_pitch, high_pitch = self.profile.torso_pitch_bounds_deg
+        if not low_pitch <= posture[2] <= high_pitch or np.linalg.norm(error(delta)) > .030:
+            raise ReachabilityError("The observed work surface is outside the F1 torso reset range")
+        return dict(zip(names, map(float, posture)))
 
     def parameters(self):
         return RobotParameters(

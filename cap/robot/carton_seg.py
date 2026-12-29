@@ -80,29 +80,29 @@ def fit_table(xyz):
     # Resolve close parallel surfaces by spatial support. A carton floor
     # can occupy more pixels than the visible table near the image edges.
     # Prefer broad, high precision consensus when depth noise permits it.
-    best = scores.argmax()
-    for i in np.argsort(-scores):
-        if scores[i] < .15*scores[best]:
-            break
-        patch = sample[abs(residual[:, i]) < .0005, :2]
-        if len(patch) >= 60 and len(patch) > .85*scores[i]:
-            lo, hi = np.percentile(patch, (2, 98), axis=0)
-            if max(hi-lo) > .45:
-                best = i
-                break
+    best, precise = _table_consensus(sample, abs(residual), scores)
     n, d = n[best], d[best]
+    weights = None if precise else _spatial_weights(pts, .06, 35)
     for _ in range(3):
         dist = abs(np.einsum("ij,j->i", pts, n) + d)
         support = dist <= .005
         if support.sum() < 300:
             return fallback
         cutoff = np.clip(3*np.median(dist[support]), .0005, .005)
-        inliers = pts[dist <= cutoff].astype(float)
+        keep = dist <= cutoff
+        inliers = pts[keep].astype(float)
         if len(inliers) < max(300, .12*len(pts)) or min(np.ptp(inliers[:, :2], axis=0)) < .18:
             return fallback
-        center = inliers.mean(axis=0)
-        delta = inliers - center
-        n = np.linalg.eigh(delta.T @ delta)[1][:, 0]
+        if precise:
+            center = inliers.mean(axis=0)
+            delta = inliers - center
+            covariance = delta.T @ delta
+        else:
+            w = weights[keep] / (1 + (dist[keep] / .0025)**2)
+            center = np.average(inliers, axis=0, weights=w)
+            delta = inliers - center
+            covariance = (delta.T * w) @ delta
+        n = np.linalg.eigh(covariance)[1][:, 0]
         if n[2] < 0:
             n *= -1
         if n[2] <= .985:
@@ -111,26 +111,72 @@ def fit_table(xyz):
     return Plane(n, d, len(inliers))
 
 
+def _spatial_weights(points, resolution, min_count):
+    cells = np.floor(points[:, :2] / resolution).astype(int)
+    cells -= cells.min(axis=0)
+    cell_ids = cells[:, 0] * (cells[:, 1].max()+1) + cells[:, 1]
+    return 1. / np.maximum(np.bincount(cell_ids)[cell_ids], min_count)
+
+
+def _table_consensus(sample, residual, scores):
+    ranked = np.argsort(-scores)
+    peak = scores[ranked[0]]
+    for i in ranked[scores[ranked] >= .15*peak]:
+        patch = sample[residual[:, i] < .0005, :2]
+        if len(patch) >= 60 and len(patch) > .85*scores[i] and len(patch) > .80*(residual[:, i] < .005).sum():
+            lo, hi = np.percentile(patch, (2, 98), axis=0)
+            if max(hi-lo) > .45:
+                return i, True
+
+    # Cap the influence of a dense patch so the visible table can outrank
+    # a carton floor with similarly noisy returns and a smaller footprint.
+    weights = _spatial_weights(sample, .06, 6)
+    best, best_score = ranked[0], -np.inf
+    for i in ranked[scores[ranked] >= .40*peak]:
+        dist = residual[:, i]
+        score = ((dist < .006) * weights / (1 + (dist/.002)**2)).sum()
+        if score > best_score:
+            best, best_score = i, score
+    return best, False
+
+
 def sample_grid(shape):
     return np.ix_(((np.arange(H)+.5)*shape[0]/H).astype(int),
                   ((np.arange(W)+.5)*shape[1]/W).astype(int))
 
 
+def _tangent(before, center, after, zb, zc, za):
+    central = (zb > 0) & (za > 0) & (abs(za-zb) <= .06)
+    forward = ~central & (za > 0) & (abs(za-zc) <= .04)
+    backward = ~(central | forward) & (zb > 0) & (abs(zc-zb) <= .04)
+    tangent = after - before
+    np.subtract(after, center, out=tangent, where=forward[..., None])
+    np.subtract(center, before, out=tangent, where=backward[..., None])
+    return tangent, central | forward | backward
+
+
 def features(rgb, xyz, z, height):
     grid = sample_grid(z.shape)
     points = xyz[grid]
-    valid = z[grid] > 0
-    normal = np.cross(points[1:-1, 2:] - points[1:-1, :-2],
-                      points[2:, 1:-1] - points[:-2, 1:-1])
-    norm = np.linalg.norm(normal, axis=-1)
-    nz = np.zeros_like(valid, dtype=np.float32)
-    neighbours = valid[1:-1, 2:] & valid[1:-1, :-2] & valid[2:, 1:-1] & valid[:-2, 1:-1]
-    nz[1:-1, 1:-1] = np.where(neighbours, abs(normal[..., 2])/np.maximum(norm, 1e-12), 0)
+    depth = z[grid]
+    valid = depth > 0
+    center = points[1:-1, 1:-1]
+    zc = depth[1:-1, 1:-1]
+    tx, horizontal = _tangent(points[1:-1, :-2], center, points[1:-1, 2:],
+                              depth[1:-1, :-2], zc, depth[1:-1, 2:])
+    ty, vertical = _tangent(points[:-2, 1:-1], center, points[2:, 1:-1],
+                            depth[:-2, 1:-1], zc, depth[2:, 1:-1])
+    ax, ay, az = np.moveaxis(tx, -1, 0)
+    bx, by, bz = np.moveaxis(ty, -1, 0)
+    nx, ny, nz = ay*bz-az*by, az*bx-ax*bz, ax*by-ay*bx
+    norm = np.sqrt(nx*nx + ny*ny + nz*nz)
+    normals_valid = valid[1:-1, 1:-1] & horizontal & vertical
     out = np.empty((6, H, W), np.float32)
     out[:3] = np.moveaxis(rgb[grid][..., :3], -1, 0)/np.float32(255)
-    out[3] = z[grid]*.5
+    out[3] = depth*.5
     out[4] = np.where(valid, np.clip(height[grid]*2, -.5, 1.5), 0)
-    out[5] = nz*valid
+    out[5] = 0
+    out[5, 1:-1, 1:-1] = np.where(normals_valid, abs(nz)/np.maximum(norm, 1e-12), 0)
     return out
 
 
@@ -156,8 +202,53 @@ def session():
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = 4
     opts.inter_op_num_threads = 1
-    opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
     return ort.InferenceSession(str(MODEL), sess_options=opts, providers=["CPUExecutionProvider"])
+
+
+def _refine_head(mask, rgb, height):
+    """Check small head-mask components and recessed packing at native resolution."""
+    import cv2
+
+    # A carton occupies a connected footprint. Reject isolated low returns
+    # near the table while keeping thin disconnected raised panels.
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+    if n < 2:
+        return
+    main = 1 + stats[1:, cv2.CC_STAT_AREA].argmax()
+    x, y, w, h, area = stats[main]
+    if area < 300:
+        return
+    high = np.bincount(labels[mask & (height > .04)], minlength=n)
+    small = (stats[:, cv2.CC_STAT_AREA] < area*.04) & (high < area*.002)
+    mask[small[labels] & (height < .04)] = False
+    region = np.s_[y:y+h, x:x+w]
+    local = mask[region]
+    above = height[region]
+    # Look for the paired red film and neutral foam inside a raised rim.
+    # A red sticker on a vertical face lacks the recessed, horizontal patch.
+    red, green, blue = np.moveaxis(rgb[region][..., :3].astype(np.int16), -1, 0)
+    film = (red-green > 28) & (blue-green > -15) & (red > 1.45*green)
+    foam = (green > 60) & (abs(blue-green) < 10) & (abs(red-green) < 23)
+    if np.count_nonzero(film & local) < .002*area:
+        return
+    radius = max(1, int(.012*w))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*radius+1,)*2)
+    patch = cv2.morphologyEx(((film | foam) & local).astype(np.uint8), cv2.MORPH_CLOSE, kernel)
+    count, ids, bounds, _ = cv2.connectedComponentsWithStats(patch)
+    for i in range(1, count):
+        u, v, width, length, size = bounds[i]
+        if not (.008*area < size < .30*area and 0 < u and u+width < w):
+            continue
+        part = (ids == i) & local
+        if min(np.count_nonzero(part & film), np.count_nonzero(part & foam)) < .12*size:
+            continue
+        lo, hi = np.percentile(above[part], (20, 80))
+        raised = (above > hi+.02) & local
+        top = raised[:v, u:u+width]
+        bottom = raised[v+length:, u:u+width]
+        if lo < .06 or hi-lo > .045 or min(top.sum(), bottom.sum()) < width:
+            continue
+        local[(cv2.dilate(part.astype(np.uint8), kernel) > 0) & (above <= hi+.025)] = False
 
 
 class CartonSegmenter:
@@ -193,6 +284,8 @@ class CartonSegmenter:
                 & (xyz[..., 0] >= .15) & (xyz[..., 0] <= 1.25)
                 & (xyz[..., 1] >= -.15) & (xyz[..., 1] <= .85))
         mask[mask] = ~robot_self_filter(xyz[mask], boxes)
+        if name == "head":
+            _refine_head(mask, np.asarray(rgb), height)
         cloud = xyz[mask].astype(float)
         if initial and len(cloud) >= 300 and z.shape[0] >= H and z.shape[1] >= W:
             lo, hi = np.percentile(cloud[:, :2], (1, 99), axis=0)

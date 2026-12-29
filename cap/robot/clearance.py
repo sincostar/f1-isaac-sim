@@ -148,6 +148,20 @@ def flap_panel_box(hinge, angle, inward_sign, flap_axis, half_width=None, depth=
     return center, axes, np.array([extent[0], *((upper - lower) / 2)])
 
 
+def split_panel_interval(panel, max_step_deg=1.):
+    """Cover the original angle interval with smaller swept panel bounds."""
+    angle = panel["angle"]
+    if angle is None or np.isscalar(angle):
+        return [panel]
+    low, high = sorted(angle)
+    count = int(np.ceil((high-low)/max_step_deg))
+    if count <= 1:
+        return [panel]
+    edges = np.linspace(low, high, count+1)
+    return [dict(panel, name=f"{panel['name']}.{index}", angle=(a, b))
+            for index, (a, b) in enumerate(zip(edges, edges[1:]))]
+
+
 
 def oriented_box_gaps(first, second):
     """Maximum signed separation on the 15 unit SAT axes, with broadcasting."""

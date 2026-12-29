@@ -1,0 +1,203 @@
+{
+  "version": 1,
+  "point_convention": "p_G = G_T_C @ p_C",
+  "translation_unit": "m",
+  "distortion_order": [
+    "k1",
+    "k2",
+    "p1",
+    "p2",
+    "k3"
+  ],
+  "cameras": {
+    "head": {
+      "source_yaml": "experiments/calibration_20mm/head_extrinsics_20mm.yaml",
+      "source_sha256": "a05350ebc13cb804069ea6a7e5876c137ecab500c72575d495af86a6168dcc48",
+      "model": "Orbbec Gemini 335Lg",
+      "serial": "CPBJ463000B6",
+      "method": "HORAUD",
+      "source_status": "candidate_pass",
+      "session_id": "e61c82714fd343d3bf4c9a7bfd28d1bf",
+      "parent_frame": "Head_link",
+      "child_optical_frame": "head_color_optical_frame",
+      "usd_calibration_parent": "Bodies/Head_link",
+      "usd_mount_joint": "Joints/forehead_camera_joint",
+      "usd_camera": "Bodies/forehead_camera_Link/head_front_rgb",
+      "G_T_C": [
+        [
+          -0.005709132682913842,
+          -0.4324283740038196,
+          0.901650213309143,
+          0.10523402918626061
+        ],
+        [
+          -0.9999617831875186,
+          0.008438820028571548,
+          -0.002284399475750376,
+          0.022601332463182962
+        ],
+        [
+          -0.006621024727965774,
+          -0.9016287970517243,
+          -0.4324600263129694,
+          0.12323860028488483
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "camera_info": {
+        "width": 1280,
+        "height": 720,
+        "distortion_model": "plumb_bob",
+        "k": [
+          606.447509765625,
+          0.0,
+          644.6891479492188,
+          0.0,
+          606.534912109375,
+          359.3231506347656,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "d": [
+          -0.029302168637514114,
+          0.03407461941242218,
+          0.00028126908000558615,
+          0.0002077411045320332,
+          -0.012083918787539005
+        ]
+      }
+    },
+    "left": {
+      "source_yaml": "experiments/calibration_20mm/wrist_b_override.yaml",
+      "source_sha256": "3242d3292df9b511dc5cec4bc9d9fc5f3bc696fc99808e9833860326d80cab52",
+      "model": "RealSense D405",
+      "serial": "260322276369",
+      "method": "DANIILIDIS",
+      "source_status": "needs_review",
+      "session_id": "dbf0c58dbbd24303af526a537f1f3e51",
+      "parent_frame": "AR10-10_08L-W4C1C15_flan_link",
+      "child_optical_frame": "d405_260322276369_color_optical_frame",
+      "usd_calibration_parent": "Bodies/AR10_10_08L_W4C1C15_link7/AR10_10_08L_W4C1C15_flan_link",
+      "usd_mount_joint": "Joints/L_arm_camera_joint",
+      "usd_camera": "Bodies/L_arm_camera_Link/hand_left_rgb",
+      "G_T_C": [
+        [
+          0.0018142611884762114,
+          -0.4749289954479903,
+          0.8800222484341536,
+          -0.08829905177859412
+        ],
+        [
+          -0.010151059347903557,
+          0.879969608211938,
+          0.4749215141657025,
+          0.0012892527843272345
+        ],
+        [
+          -0.9999468308117465,
+          -0.009794789742053861,
+          -0.0032245377116152385,
+          0.18097813991339348
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "camera_info": {
+        "width": 640,
+        "height": 480,
+        "distortion_model": "plumb_bob",
+        "k": [
+          394.5130615234375,
+          0.0,
+          325.8589172363281,
+          0.0,
+          394.0770568847656,
+          236.58612060546875,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "d": [
+          -0.05500059574842453,
+          0.05884692445397377,
+          0.0008889602613635361,
+          6.383742584148422e-05,
+          -0.02002212405204773
+        ]
+      }
+    },
+    "right": {
+      "source_yaml": "experiments/calibration_20mm/wrist_a_override.yaml",
+      "source_sha256": "271d20b6735e2738fcc2b71136106b098fff684cedae274632ae81450accfed0",
+      "model": "RealSense D405",
+      "serial": "260322274065",
+      "method": "BA_soft_l1",
+      "source_status": "needs_review",
+      "session_id": "dee1b2cd0db044caa7dfce431d260ef5",
+      "parent_frame": "AR10-10_08R-W4C1C15_flan_link",
+      "child_optical_frame": "d405_260322274065_color_optical_frame",
+      "usd_calibration_parent": "Bodies/AR10_10_08R_W4C1C15_link7/AR10_10_08R_W4C1C15_flan_link",
+      "usd_mount_joint": "Joints/R_arm_camera_joint",
+      "usd_camera": "Bodies/R_arm_camera_Link/hand_right_rgb",
+      "G_T_C": [
+        [
+          -0.016179535093736246,
+          -0.4085702284831928,
+          0.9125834707254689,
+          -0.0830515122672978
+        ],
+        [
+          -0.0008920427958599986,
+          -0.9126966794216219,
+          -0.4086367281980364,
+          -0.0023459526944342385
+        ],
+        [
+          0.9998687048326903,
+          -0.007425615795151219,
+          0.014402545825717334,
+          0.16389277090700194
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "camera_info": {
+        "width": 640,
+        "height": 480,
+        "distortion_model": "plumb_bob",
+        "k": [
+          394.5643005371094,
+          0.0,
+          317.593505859375,
+          0.0,
+          394.1805419921875,
+          233.2411346435547,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "d": [
+          -0.054679371416568756,
+          0.058924898505210876,
+          0.00043344576261006296,
+          0.0002655131684150547,
+          -0.019977916032075882
+        ]
+      }
+    }
+  }
+}

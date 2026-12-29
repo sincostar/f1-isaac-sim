@@ -44,17 +44,54 @@ def sample_wrist_drift(seed, episode, mm, degrees):
             for name in ("left", "right")}
 
 
+def initial_rgbd(recorder, app, env, *, fit_color_table=False):
+    """Wait for new RTX products to deliver the initial head depth frame."""
+    from cap.robot.flap_vision import LocalizationError
+
+    for _ in range(3):
+        try:
+            clouds = recorder.mounted_clouds(app, env.physx, env.robot, env.tick)
+        except LocalizationError as exc:
+            if str(exc) != "Missing initial head depth":
+                raise
+            continue
+        if recorder.perception == "color":
+            if not fit_color_table:
+                return clouds
+            _, depth = recorder._mounted_frame("head", env.tick)
+            if depth is not None and len(depth):
+                from cap.robot.carton_seg import fit_table, unproject
+
+                links = env.robot.robot.get_link_transforms()[0]
+                intr, distortion, transform = recorder.calibration("head", env.robot, links)
+                points, _ = unproject(depth, intr, distortion, transform, .02)
+                plane = fit_table(points)
+                recorder.estimated_table_z_m = plane.table_z
+                recorder.table_plane_support = plane.support
+        if recorder.estimated_table_z_m is not None:
+            return clouds
+    raise LocalizationError("No initial head RGB-D frame after three render requests")
+
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     from cap.environment.scene import (
-        CARTON_APPEARANCES, CARTON_CONTACTS, CARTON_CONTENTS, VISUAL_STRESS,
+        CAMERA_RIGS, CARTON_CONTENTS, LIGHTING, TABLE_MODELS, VISUAL_STRESS, lighting_parameters,
     )
-    parser.add_argument("--carton-appearance", choices=CARTON_APPEARANCES, default="legacy_plain")
-    parser.add_argument("--carton-contact", choices=CARTON_CONTACTS, default="legacy_contact")
-    parser.add_argument("--carton-contents", choices=CARTON_CONTENTS, default="empty")
+    from cap.environment.sensor_noise import SENSOR_PROFILES, SensorModel
+    parser.add_argument("--carton-contents", choices=CARTON_CONTENTS)
+    parser.add_argument("--lighting", choices=LIGHTING, default="legacy")
+    parser.add_argument("--sensor-profile", choices=SENSOR_PROFILES, default="none")
+    parser.add_argument("--camera-rig", choices=CAMERA_RIGS, default="nominal")
+    parser.add_argument("--sensor-seed", type=int)
     parser.add_argument("--perception", choices=("seg", "color"), default="seg")
     parser.add_argument("--visual-stress", choices=("none", *VISUAL_STRESS), default="none")
+    parser.add_argument("--carton-appearance",
+                        help="Carton appearance variant (default: legacy_plain, or the custom USD selection)")
+    parser.add_argument("--carton-contact",
+                        help="Carton contact variant (default: legacy_contact, or the custom USD selection)")
     parser.add_argument("--carton-physics", choices=("fixed", "free"), default="fixed")
+    parser.add_argument("--table", choices=TABLE_MODELS, default="legacy")
     parser.add_argument("--table-friction", type=float, default=.35)
     parser.add_argument("--carton-mass-scale", type=float, default=1.)
     parser.add_argument("--box-yaw-deg", type=float, default=0.)
@@ -65,9 +102,12 @@ def run():
     parser.add_argument("--wrist-cam-drift-deg", type=float, default=0.,
                         help="Maximum absolute calibration rotation per wrist axis (XYZ degrees)")
     parser.add_argument("--episodes", type=int, default=1)
-    parser.add_argument(
+    cartons = parser.add_mutually_exclusive_group()
+    cartons.add_argument(
         "--carton", choices=MODELS, help="Override the dashboard selection for this run"
     )
+    cartons.add_argument("--custom-carton", type=Path,
+                         help="Reference a custom articulated carton USD. Omitted variant flags use its active selections.")
     parser.add_argument("--mode", choices=("eval", "train"), default="eval")
     parser.add_argument("--attempts", action="store_true",
                         help="Use RGB-D flap feedback, release checks and bounded arm IK")
@@ -95,6 +135,8 @@ def run():
     )
     parser.add_argument("--frames-root", type=Path,
                         help="Store new replay frames here, linked from each run folder")
+    parser.add_argument("--run-root", type=Path, default=ROOT / "runs",
+                        help="Directory for run logs and replay files (default: runs)")
     parser.add_argument("--policy", type=Path, help="Frozen parameter file or best.json from a previous run")
     parser.add_argument("--torso-pitches-deg", nargs="+", type=float,
                         help="One fixed reset pitch in degrees per episode")
@@ -105,22 +147,43 @@ def run():
     )
     parser.add_argument("--no-ros-env", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.camera_rig == "calibrated_real" and args.robot != "f1":
+        parser.error("--camera-rig calibrated_real requires --robot f1")
+    if args.custom_carton is None:
+        if args.carton_appearance is None:
+            args.carton_appearance = "legacy_plain"
+        if args.carton_contact is None:
+            args.carton_contact = "legacy_contact"
+        if args.carton_contents is None:
+            args.carton_contents = "empty"
+    else:
+        args.custom_carton = args.custom_carton.resolve()
+        if not args.custom_carton.is_file():
+            parser.error(f"Custom carton file not found: {args.custom_carton}")
+        if args.visual_stress != "none" and args.carton_appearance is None:
+            args.carton_appearance = "legacy_plain"
     if args.visual_stress != "none" and args.carton_appearance != "legacy_plain":
         parser.error("--visual-stress requires --carton-appearance legacy_plain")
-    carton_options = dict(carton_appearance=args.carton_appearance, carton_contact=args.carton_contact,
-                          carton_contents=args.carton_contents)
     for name in ("table_friction", "carton_mass_scale"):
         value = getattr(args, name)
         if not math.isfinite(value) or value <= 0:
             parser.error("--" + name.replace("_", "-") + " must be finite and positive")
     if not math.isfinite(args.box_yaw_deg):
         parser.error("--box-yaw-deg must be finite")
+    if args.table != "legacy" and args.robot != "f1":
+        parser.error("--table crank_605 and crank_722 require --robot f1")
     stabilized = args.robot == "f1" and (args.f1_policy == "stabilized" or
                  (args.f1_policy == "auto" and args.carton_physics == "free"))
     if stabilized:
         # Never fall through to the legacy simulator-observation interface.
         args.attempts = True
-    physics = dict(**carton_options, carton_physics=args.carton_physics, table_friction=args.table_friction,
+    if args.sensor_seed is None:
+        args.sensor_seed = args.seed
+    physics = dict(carton_contents=args.carton_contents, lighting=args.lighting,
+                   table_model=args.table, camera_rig=args.camera_rig,
+                   sensor_profile=args.sensor_profile, sensor_seed=args.sensor_seed,
+                   carton_physics=args.carton_physics, table_friction=args.table_friction,
+                   carton_appearance=args.carton_appearance, carton_contact=args.carton_contact,
                    carton_mass_scale=args.carton_mass_scale, initial_box_yaw_deg=args.box_yaw_deg,
                    f1_policy="stabilized" if stabilized else "standard" if args.robot == "f1" else None,
                    requested_f1_policy=args.f1_policy)
@@ -186,11 +249,13 @@ def run():
     ):
         parser.error(f"Invalid {profile.display_name} policy parameters, pitch must be in [{low}, {high}]")
     rng = random.Random(args.seed)
-    carton = args.carton or selected_carton()
-    if args.attempts and not is_rebound_carton(carton):
+    carton = "custom" if args.custom_carton else args.carton or selected_carton()
+    if args.attempts and args.custom_carton is None and not is_rebound_carton(carton):
         parser.error("--attempts requires a segmented-rebound carton")
+    if args.custom_carton is not None:
+        physics["custom_carton"] = str(args.custom_carton)
     folder = (
-        ROOT / "runs" / (datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:6])
+        args.run_root.resolve() / (datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:6])
     )
     folder.mkdir(parents=True)
     if args.frames_root is not None and args.camera_hz:
@@ -234,7 +299,7 @@ def run():
     if args.attempts:
         state.update(
             controller_mode="rgbd_attempts_locked_trunk",
-            policy_observation="mounted RGB-D, robot pose, calibrated carton dimensions",
+            policy_observation="mounted RGB-D and measured robot pose",
         )
 
     publish({})
@@ -253,7 +318,7 @@ def run():
             }
         )
         from cap.environment.runtime import Workcell
-        from cap.robot.flap_vision import LocalizationError
+        from cap.robot.flap_vision import LocalizationError, TABLE_Z
         from cap.robot.interface import ReachabilityError
         if stabilized:
             from cap.robot.policy_f1_free import main
@@ -266,7 +331,12 @@ def run():
         for ep in range(1, args.episodes + 1):
             hinge_seed = args.hinge_seed if args.hinge_seed is not None else f"{args.seed}/{ep}"
             drift = sample_wrist_drift(args.seed, ep, args.wrist_cam_drift_mm, args.wrist_cam_drift_deg)
+            lighting_seed = args.seed + ep - 1
+            sensor_parameters = SensorModel(args.sensor_profile, args.sensor_seed, ep).parameters
             episode_meta = dict(**physics, robot=args.robot, perception=args.perception,
+                                lighting_seed=lighting_seed,
+                                lighting_parameters=lighting_parameters(args.lighting, lighting_seed),
+                                sensor_parameters=sensor_parameters,
                                 visual_stress=args.visual_stress, estimated_table_z_m=None,
                                 wrist_cam_drift_mm=args.wrist_cam_drift_mm,
                                 wrist_cam_drift_deg=args.wrist_cam_drift_deg, wrist_cam_drift=drift)
@@ -322,6 +392,7 @@ def run():
                         camera_hz=args.camera_hz,
                         frame=None,
                         camera_consistency=None,
+                        rgbd_localization=None,
                         peaks={},
                         angles={},
                         qualified={},
@@ -342,16 +413,44 @@ def run():
                     env = Workcell(app, observe, state["threshold"], profile=profile)
                 env.emit = observe
                 env.gui = args.gui
+                auto_posture = (args.table == "crank_605"
+                                and args.torso_pitch_deg is None and args.torso_pitches_deg is None
+                                and args.policy is None)
+                reset_options = dict(
+                    box_offset=box_offset, visual_stress=args.visual_stress,
+                    carton_appearance=args.carton_appearance, carton_contact=args.carton_contact,
+                    carton_contents=args.carton_contents, lighting=args.lighting,
+                    lighting_seed=lighting_seed, carton_physics=args.carton_physics,
+                    table_friction=args.table_friction, carton_mass_scale=args.carton_mass_scale,
+                    box_yaw_deg=args.box_yaw_deg, custom_carton=args.custom_carton, table_model=args.table,
+                    camera_rig=args.camera_rig,
+                )
                 try:
-                    env.reset(
-                        carton,
-                        hinge_seed,
-                        torso_pitch=trial["lean"],
-                        box_offset=box_offset,
-                        visual_stress=args.visual_stress, **carton_options,
-                        carton_physics=args.carton_physics, table_friction=args.table_friction,
-                        carton_mass_scale=args.carton_mass_scale, box_yaw_deg=args.box_yaw_deg,
-                    )
+                    if auto_posture:
+                        from cap.environment.cameras import CameraRecorder
+
+                        env.emit = lambda _: None
+                        env.reset(carton, hinge_seed, torso_pitch=profile.default_pitch, **reset_options)
+                        probe = CameraRecorder(env.ctx.get_stage(), folder / "posture-probe", ep,
+                                               profile=profile, sensor_profile=args.sensor_profile,
+                                               sensor_seed=args.sensor_seed, camera_rig=args.camera_rig)
+                        try:
+                            initial_rgbd(probe, app, env)
+                            observed_z, support = probe.estimated_table_z_m, probe.table_plane_support
+                        finally:
+                            probe.close(app)
+                        posture = None
+                        if support and TABLE_Z - observed_z > .020:
+                            posture = env.robot.lowered_f1_posture(env.ctx.get_stage(), TABLE_Z - observed_z)
+                            trial["lean"] = posture[profile.torso_pitch_joint]
+                        episode_meta["torso_height_adaptation"] = dict(
+                            observed_table_z_m=observed_z, table_plane_support=support,
+                            reset_targets_deg=posture,
+                        )
+                        publish(dict(params=trial, **episode_meta))
+                        env.emit = observe
+                        reset_options["torso_posture"] = posture
+                    env.reset(carton, hinge_seed, torso_pitch=trial["lean"], **reset_options)
                 except RuntimeError as exc:
                     if args.torso_pitches_deg is None:
                         raise
@@ -363,6 +462,18 @@ def run():
                     publish(dict(phase="reset", error=str(exc)))
                     print("EPISODE", json.dumps(record), flush=True)
                     continue
+                episode_meta["table_z_m"] = env.carton.table_z
+                publish(dict(table_z_m=env.carton.table_z))
+                if args.custom_carton is not None:
+                    box = env.ctx.get_stage().GetPrimAtPath(profile.box_path)
+                    episode_meta["carton_usd_dimensions_m"] = list(env.carton.dimensions)
+                    for key, variant in (("carton_appearance", "cartonAppearance"),
+                                         ("carton_contact", "cartonContact"),
+                                         ("carton_contents", "cartonContents")):
+                        episode_meta[key] = box.GetVariantSet(variant).GetVariantSelection() or None
+                    publish(episode_meta)
+                    if args.attempts and not env.carton.rebound:
+                        raise ValueError("--attempts requires a custom carton with rebound hinges")
                 pose_file = f"initial-pose-{ep:04}.json"
                 save(folder / pose_file, env.robot.initial_pose(env.tick))
                 if args.camera_hz or args.attempts:
@@ -370,12 +481,22 @@ def run():
 
                     recorder = CameraRecorder(env.ctx.get_stage(), folder, ep, profile=profile,
                                               perception=args.perception,
+                                              sensor_profile=args.sensor_profile,
+                                              sensor_seed=args.sensor_seed,
+                                              camera_rig=args.camera_rig,
                                               wrist_drift=drift if args.wrist_cam_drift_mm or args.wrist_cam_drift_deg else None)
-                    initial = env.snapshot()
                     if args.camera_hz:
-                        publish(
-                            dict(initial, frame=recorder.capture(app, env.physx, initial))
-                        )
+                        initial = env.snapshot()
+                        for capture_attempt in range(3):
+                            try:
+                                frame = recorder.capture(app, env.physx, initial)
+                                break
+                            except RuntimeError as exc:
+                                if capture_attempt == 2 or not str(exc).startswith(
+                                    ("Invalid RGB frame", "Invalid depth frame")
+                                ):
+                                    raise
+                        publish(dict(initial, frame=frame))
                 failure = None
                 visual = None
                 try:
@@ -384,7 +505,7 @@ def run():
                         from cap.robot.flap_vision import VisualCarton
 
                         def read_clouds():
-                            return recorder.mounted_clouds(app, env.physx, env.robot)
+                            return recorder.mounted_clouds(app, env.physx, env.robot, env.tick)
 
                         def record_attempt(event):
                             contact_state = env.carton.telemetry(env.tick)
@@ -410,7 +531,9 @@ def run():
                             )
                             publish({})
 
-                        initial_clouds = read_clouds()
+                        initial_clouds = initial_rgbd(recorder, app, env, fit_color_table=args.table != "legacy")
+                        if args.table != "legacy" and not recorder.table_plane_support:
+                            raise LocalizationError("Expected a measured tabletop plane on the crank desk")
                         episode_meta.update(estimated_table_z_m=recorder.estimated_table_z_m,
                                             table_plane_support=recorder.table_plane_support,
                                             initial_points={k: len(v) for k, v in initial_clouds.items()})
@@ -419,10 +542,27 @@ def run():
                                               table_z=recorder.estimated_table_z_m,
                                               camera_origins=recorder.camera_origins if args.perception == "seg" else None,
                                               guard_partial_wrist_calibration=args.robot == "f1")
-                        publish(dict(camera_consistency=visual.consistency))
+                        episode_meta["rgbd_localization"] = dict(
+                            dimensions_m=list(visual.dimensions), center_xy_m=list(visual.center),
+                            yaw_deg=math.degrees(visual.yaw),
+                            hinges_world_m={name: position.tolist() for name, position in visual.hinges.items()},
+                        )
+                        publish(dict(camera_consistency=visual.consistency,
+                                     rgbd_localization=episode_meta["rgbd_localization"]))
                         env.robot.check_reach = True
                         attempts = Attempts(env.robot, visual, record_attempt)
-                        completed = main(env.robot, visual, trial, attempts=attempts)
+                        compact_seam = visual.dimensions[0] - 2 * visual.inner_depth
+                        if (args.table != "legacy" and args.f1_policy == "auto" and not stabilized
+                                and compact_seam < .020):
+                            # The compact rear leaf benefits from the checked brace and
+                            # recatch sequence on the shallower desk, even with its base fixed.
+                            from cap.robot.policy_f1_free import CompactStabilizedOpening
+
+                            episode_meta["f1_policy"] = "stabilized"
+                            publish(episode_meta)
+                            completed = CompactStabilizedOpening(env.robot, visual, attempts).open_carton()
+                        else:
+                            completed = main(env.robot, visual, trial, attempts=attempts)
                     else:
                         completed = main(env.robot, env.carton, trial)
                 except ReachabilityError as exc:
@@ -460,7 +600,8 @@ def run():
                     (arm_limit_margin is not None and arm_limit_margin >= MIN_ARM_JOINT_MARGIN_DEG)
                 )
                 envelope_ok = final["envelope_ok"] if args.attempts else None
-                collision_ok = final["safety_ok"] and not final["invalid"] and (not args.attempts or envelope_ok)
+                collision_ok = (final["safety_ok"] and not final["invalid"] and not final["table_contacts"]
+                                and (not args.attempts or envelope_ok))
                 success = completed and count == 4 and collision_ok and joint_margin_ok
                 if args.carton_physics == "free":
                     success = success and final["box_on_table_ok"]
@@ -487,6 +628,7 @@ def run():
                     envelope_checks=final["envelope_checks"],
                     envelope_overlaps=final["envelope_overlaps"],
                     robot_collisions=final["robot_collisions"],
+                    table_contacts=final["table_contacts"],
                     bad_contacts=final["bad_contacts"],
                     attempts=list(state["attempts"]),
                     reach_failure=final["reach_failure"],
@@ -506,11 +648,6 @@ def run():
                 )
                 if visual is not None:
                     record["camera_consistency"] = visual.consistency
-                    record["rgbd_localization"] = dict(
-                        dimensions_m=list(visual.dimensions), center_xy_m=visual.center,
-                        yaw_deg=math.degrees(getattr(visual, "yaw", 0.)),
-                        hinges_world_m={name: position.tolist() for name, position in visual.hinges.items()},
-                    )
                 state["history"].append(record)
                 rank = (success, joint_margin_ok, not final["invalid"], score)
                 if final["safety_ok"] and (best_rank is None or rank > best_rank):

@@ -156,14 +156,22 @@ class RobotProfile:
 
     @property
     def camera_specs(self):
+        return self.camera_specs_for_rig("nominal")
+
+    def camera_specs_for_rig(self, camera_rig):
+        if camera_rig not in ("nominal", "calibrated_real"):
+            raise ValueError(f"Unknown camera rig: {camera_rig!r}")
+        calibrated = camera_rig == "calibrated_real"
+        if calibrated and self.name != "f1":
+            raise ValueError("Camera rig 'calibrated_real' requires F1")
         base = self.robot_root + "/Bodies/"
         head = "forehead_camera_Link" if self.name == "f1" else "head_link3"
-        specs = {"head": (base + head + "/head_front_rgb", (480, 300))}
+        specs = {"head": (base + head + "/head_front_rgb", (640, 360) if calibrated else (480, 300))}
         for name in ("left", "right"):
             side = name[0]
             parent, size = ((self.camera_link_names(side)[0], (640, 360)) if self.name == "f1"
                             else (self.wrist_link_name(side), (480, 396)))
-            specs[name] = (f"{base}{parent}/hand_{name}_rgb", size)
+            specs[name] = (f"{base}{parent}/hand_{name}_rgb", (640, 480) if calibrated else size)
         return specs
 
     @property

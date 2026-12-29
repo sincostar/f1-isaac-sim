@@ -20,13 +20,25 @@ from ..robot.profiles import get_profile
 
 class CameraRecorder:
     def __init__(self, stage, folder: Path, episode: int, profile=None, wrist_drift=None,
-                 perception="seg"):
+                 perception="seg", sensor_profile="none", sensor_seed=0, camera_rig="nominal"):
+        self.sensor_model = None
+        self.diagnostic_frames = {}
+        self._frame_ticks = {}
+        self._sample = 0
+        if sensor_profile != "none":
+            from .sensor_noise import SensorModel
+            self.sensor_model = SensorModel(sensor_profile, sensor_seed, episode)
         self.perception = perception
         self.segmenter = None
         self.camera_origins = {}
         self.estimated_table_z_m = None
         self.table_plane_support = None
         self.profile = profile or get_profile("g2")
+        specs = self.profile.camera_specs_for_rig(camera_rig)
+        if self.profile.name == "f1":
+            rig = stage.GetPrimAtPath(self.profile.robot_root).GetVariantSet("cameraRig")
+            if (rig.GetVariantSelection() or "nominal") != camera_rig:
+                raise ValueError(f"Camera rig {camera_rig!r} does not match the composed F1 stage")
         self.wrist_drift = wrist_drift or {}
         self.folder = folder / "frames" / str(episode)
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -48,7 +60,7 @@ class CameraRecorder:
         observer.CreateClippingRangeAttr(Gf.Vec2f(0.02, 30))
         cameras = {
             "overview": (str(observer.GetPath()), (768, 432)),
-            **self.profile.camera_specs,
+            **specs,
         }
         self.paths = {name: path for name, (path, _) in cameras.items()}
         try:
@@ -126,7 +138,23 @@ class CameraRecorder:
                 attr("cx")*width/w0, attr("cy")*height/h0)
         return intr, [attr(k) for k in ("k1", "k2", "p1", "p2", "k3")], parent @ local
 
-    def mounted_clouds(self, app, physics, robot):
+    def _mounted_frame(self, name, tick):
+        _, rgb, depth, _ = self.streams[name]
+        if self.sensor_model is None:
+            return rgb.get_data(), depth.get_data()
+        if self._frame_ticks.get(name) == tick:
+            return self.diagnostic_frames[name][2:]
+        # Annotator buffers can be reused by Kit after the next render.
+        raw_rgb = np.array(rgb.get_data(), copy=True)
+        raw_depth = np.array(depth.get_data(), dtype=np.float32, copy=True)
+        if not raw_rgb.size or not raw_depth.size:
+            return raw_rgb, raw_depth
+        frame = self.sensor_model.apply(name, raw_rgb, raw_depth, tick)
+        self.diagnostic_frames[name] = (raw_rgb, raw_depth, *frame)
+        self._frame_ticks[name] = tick
+        return frame
+
+    def mounted_clouds(self, app, physics, robot, frame_index=None):
         """RGB-D points in the task frame from camera calibration and measured robot FK."""
         from ..robot.flap_vision import cardboard_points
         from ..robot.clearance import world_boxes
@@ -142,6 +170,9 @@ class CameraRecorder:
             # Ordinary Kit updates can return the previous rendered pose.
             rep.orchestrator.step(rt_subframes=2, delta_time=0.0,
                                   pause_timeline=False, wait_for_render=True)
+            if frame_index is None and self.sensor_model is not None:
+                self._sample += 1
+                frame_index = (1 << 32) + self._sample
             clouds = {}
             links = robot.robot.get_link_transforms()[0]
             if self.perception == "seg":
@@ -150,8 +181,7 @@ class CameraRecorder:
                     self.bounds = self._perception_bounds(robot)
                 boxes = tuple(world_boxes(links, self.bounds).values())
             for name in ("head", "left", "right"):
-                _, rgb, depth, _ = self.streams[name]
-                rgb_data, depth_data = rgb.get_data(), depth.get_data()
+                rgb_data, depth_data = self._mounted_frame(name, frame_index)
                 if not np.size(rgb_data) or not np.size(depth_data):
                     clouds[name] = np.empty((0, 3))
                     continue
@@ -207,7 +237,11 @@ class CameraRecorder:
                     app.update()
             observation = {}
             for name, (_, reader, depth_reader, (width, height)) in self.streams.items():
-                rgb = np.asarray(reader.get_data())
+                if depth_reader is None:
+                    rgb = np.asarray(reader.get_data())
+                else:
+                    rgb, depth = self._mounted_frame(name, state["step"])
+                    rgb = np.asarray(rgb)
                 if rgb.shape[:2] != (height, width) or rgb.dtype != np.uint8:
                     raise RuntimeError(
                         f"Invalid RGB frame from {name}: {rgb.shape} {rgb.dtype}"
@@ -215,7 +249,7 @@ class CameraRecorder:
                 dest = self.folder / f"{state['step']}-{name}.jpg"
                 Image.fromarray(rgb[:, :, :3]).save(dest, quality=82)
                 if depth_reader is not None:
-                    depth = np.asarray(depth_reader.get_data(), dtype=np.float32)
+                    depth = np.asarray(depth, dtype=np.float32)
                     if depth.shape[:2] != (height, width):
                         raise RuntimeError(
                             f"Invalid depth frame from {name}: {depth.shape}"
@@ -260,6 +294,8 @@ class CameraRecorder:
                 depth.detach(product)
             product.destroy()
         self.streams.clear()
+        self.diagnostic_frames.clear()
+        self._frame_ticks.clear()
         if had_streams and app is not None and self.profile.name == "f1":
             # Let Kit process the queued render product destruction before
             # the next workcell allocates its RGB-D targets.

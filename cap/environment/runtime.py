@@ -32,7 +32,9 @@ class Workcell:
         visual_stress="none",
         carton_physics="fixed", table_friction=.35, carton_mass_scale=1., box_yaw_deg=0.,
         stage_setup=None,
-        carton_appearance="legacy_plain", carton_contact="legacy_contact", carton_contents="empty",
+        carton_appearance=None, carton_contact=None,
+        carton_contents=None, lighting="legacy", lighting_seed=0,
+        custom_carton=None, table_model="legacy", torso_posture=None, camera_rig="nominal",
     ):
         self.close()
         carton = canonical_carton(carton)
@@ -41,12 +43,16 @@ class Workcell:
                            visual_stress=visual_stress, carton_physics=carton_physics,
                            table_friction=table_friction, carton_mass_scale=carton_mass_scale,
                            box_yaw_deg=box_yaw_deg, carton_appearance=carton_appearance,
-                           carton_contact=carton_contact, carton_contents=carton_contents)
+                           carton_contact=carton_contact, carton_contents=carton_contents,
+                           lighting=lighting, lighting_seed=lighting_seed,
+                           custom_carton=custom_carton, table_model=table_model, camera_rig=camera_rig)
         if stage_setup is not None:
             stage_setup(stage)
         IsaacRobot.prepare_stage(stage, self.profile)
         self.actors = {}
         self.body_touches = {}
+        self.table_contacts = {}
+        self.worktable_path = self.profile.workcell_root + "/Workcell/Worktable"
         self.tick = 0
         self.phase = "reset"
         # Contacts may arrive on Kit's first update, before articulation views exist.
@@ -72,8 +78,10 @@ class Workcell:
         self.timeline.set_auto_update(False)
         self.view = tensors.create_simulation_view("numpy", self.ctx.get_stage_id())
         self.view.set_subspace_roots("/")
-        self.robot = IsaacRobot(stage, self.view, torso_pitch, self.step, self.profile)
-        self.carton = IsaacCarton(stage, self.view, carton, carton_seed, self.threshold, self.profile)
+        self.robot = IsaacRobot(stage, self.view, torso_pitch, self.step, self.profile,
+                                torso_posture=torso_posture)
+        self.carton = IsaacCarton(stage, self.view, carton, carton_seed, self.threshold,
+                                  self.profile, custom_carton=custom_carton)
         for pair in self.pending_contacts:
             self._dispatch_contact(pair)
         self.pending_contacts.clear()
@@ -104,13 +112,17 @@ class Workcell:
             # separate from the flap touches that qualify an opening.
             for i, actor in enumerate(pair):
                 other = pair[1-i]
-                if (actor == self.profile.box_path + "/CartonBody" and
-                        other.startswith(self.profile.robot_root + "/Bodies/")):
-                    collider = h.collider0 if i == 0 else h.collider1
-                    if collider not in self.actors:
-                        self.actors[collider] = str(PhysicsSchemaTools.intToSdfPath(collider))
-                    part = self.actors[collider].rsplit("/", 1)[1]
+                if not other.startswith(self.profile.robot_root + "/Bodies/"):
+                    continue
+                collider = h.collider0 if i == 0 else h.collider1
+                if collider not in self.actors:
+                    self.actors[collider] = str(PhysicsSchemaTools.intToSdfPath(collider))
+                shape = self.actors[collider]
+                if actor == self.profile.box_path + "/CartonBody":
+                    part = shape.rsplit("/", 1)[1]
                     self.body_touches[part, other.rsplit("/", 1)[1]] = self.tick
+                if shape.startswith(self.worktable_path + "/"):
+                    self.table_contacts.setdefault((other, shape), self.tick)
 
     def recent_carton_body_contacts(self):
         recent = {}
@@ -156,6 +168,8 @@ class Workcell:
             sim_s=round(self.tick * DT, 2),
             phase=self.phase,
             box_offset_m=list(self.box_offset),
+            table_contacts=[dict(robot_link=link, collider=shape, first_tick=tick)
+                            for (link, shape), tick in self.table_contacts.items()],
             **self.carton.telemetry(self.tick),
             **self.robot.telemetry(),
         )

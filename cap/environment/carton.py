@@ -5,26 +5,33 @@ from pxr import Gf, Usd, UsdGeom, UsdPhysics
 from ..robot.clearance import world_boxes
 
 from asset.carton_rebound.hinges import CartonHinges
-from .cartons import is_rebound_carton
 from .feedback import FLAPS
-from .scene import footprint
+from .scene import carton_dimensions, carton_uses_rebound, footprint_center, tabletop_bounds
 from scipy.spatial.transform import Rotation
 from ..robot.profiles import get_profile
 
 
 class IsaacCarton:
-    def __init__(self, stage, view, variant, seed, threshold, profile=None):
+    def __init__(self, stage, view, variant, seed, threshold, profile=None, *, custom_carton=None):
         self.profile = profile or get_profile("g2")
         box_path = self.profile.box_path
         self.threshold = threshold
         self.box = view.create_articulation_view(box_path + "/CartonBody")
         if self.box.count != 1:
             raise RuntimeError("Carton articulation missing")
-        self.rebound = is_rebound_carton(variant)
+        box = stage.GetPrimAtPath(box_path)
+        self.rebound = carton_uses_rebound(box, variant, custom_carton)
         self.hinges_model = (
-            CartonHinges(stage.GetPrimAtPath(box_path), self.box, seed) if self.rebound else None
+            CartonHinges(box, self.box, seed) if self.rebound else None
         )
-        self.center_local = np.array([*footprint(stage.GetPrimAtPath(box_path)), 0.]) / 2
+        self.center_local = np.array(footprint_center(box, body_frame=True))
+        tabletop = tabletop_bounds(stage, self.profile)
+        self.table_z = float(tabletop.GetMax()[2])
+        # Preserve the center-to-edge margins used by the legacy worktable.
+        xy_margin = np.array([.10, .05])
+        self.table_xy_min = np.asarray(tabletop.GetMin())[:2] + xy_margin
+        self.table_xy_max = np.asarray(tabletop.GetMax())[:2] - xy_margin
+        self.dimensions = carton_dimensions(box) if custom_carton is not None else None
         self.initial_root_pose = None
         self.max_drift = self.max_yaw = self.max_tilt = 0.
         self.on_table = True
@@ -120,8 +127,9 @@ class IsaacCarton:
         self.max_drift = max(self.max_drift, drift)
         self.max_yaw = max(self.max_yaw, abs(turn))
         self.max_tilt = max(self.max_tilt, tilt)
-        self.on_table = bool(self.on_table and self.max_tilt < 10 and abs(root[2] - .722) < .015
-                             and .10 <= center[0] <= 1.10 and .05 <= center[1] <= .75)
+        self.on_table = bool(self.on_table and self.max_tilt < 10 and abs(center[2] - self.table_z) < .015
+                             and np.all(center[:2] >= self.table_xy_min)
+                             and np.all(center[:2] <= self.table_xy_max))
         self.motion = dict(initial_root_pose=self.initial_root_pose, box_center_xy_m=center[:2].tolist(),
                            box_world_yaw_deg=float(np.degrees(yaw)), box_xy_drift_mm=drift,
                            box_yaw_deg=turn, box_tilt_deg=tilt, max_box_xy_drift_mm=self.max_drift,

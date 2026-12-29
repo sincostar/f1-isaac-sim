@@ -12,6 +12,18 @@ class Attempts:
         self.manipulated = set()
 
     def record(self, flap, side, action, result, **evidence):
+        if (side in ("l", "r") and action in ("attempt", "opening", "sweep_feedback", "recatch", "press")
+                and self.robot.parameters().gripper_unit == "prismatic_m"):
+            from .policy_f1 import blade_offset
+            pose = getattr(self.robot, "world_pose", self.robot.pose)
+            point, wrist = pose(side)
+            params = self.robot.parameters()
+            jaw_joint = params.joint_names.index(side.upper() + "_D_Claw_Joint")
+            jaw = max(0., self.robot.joint_positions()[jaw_joint])
+            evidence["blade_centers_world_m"] = {
+                blade: (point + wrist.apply(blade_offset(side, blade, jaw))).tolist()
+                for blade in ("U", "D")
+            }
         self.emit(dict(flap=flap, side=side, action=action, result=result, **evidence))
         return result
 
@@ -83,6 +95,13 @@ class Attempts:
                 # recatch. Stable classification still requires three views.
                 returning = True
                 break
+            if (early_return and reopen and i == 1 and clear and angles[0] is not None
+                    and filtered is not None and 78. <= filtered <= 138.
+                    and abs(filtered-angles[0]) <= 3.):
+                # The blade can leave the panel parked below the hold latch.
+                # Two consistent views are enough to try a recatch here.
+                returning = True
+                break
         # A late drop can be either a bad frame or the start of rebound.
         # Let the panel move for another sample before declaring it stable.
         if (all(a is not None for a in angles) and min(angles[:2]) > 140.
@@ -106,11 +125,13 @@ class Attempts:
             self.stable_angles.pop(flap, None)
             valid_angles = [angle for angle in angles if angle is not None]
             times = [i*.5 for i, angle in enumerate(angles) if angle is not None]
-            if reopen and valid_angles and valid_angles[-1] >= 85:
+            recatch_floor = 78. if early_return else 85.
+            if reopen and valid_angles and valid_angles[-1] >= recatch_floor:
                 # Two successive RGB-D estimates are half a second apart.
                 speed = (np.clip((valid_angles[0]-valid_angles[-1])/(times[-1]-times[0]), 0., 48.)
                          if len(times) > 1 else 0.)
-                predicted = float(np.clip(valid_angles[-1]-(.40+.5*(len(angles)-1)-times[-1])*speed, 85., 150.))
+                predicted = float(np.clip(valid_angles[-1]-(.40+.5*(len(angles)-1)-times[-1])*speed,
+                                          recatch_floor, 150.))
                 reopen(predicted)
                 lifted = self.carton.angle(flap)
                 self.record(flap, side, "recatch", "lifted" if lifted is not None
@@ -121,9 +142,9 @@ class Attempts:
                     go(flap + ".support", {side: saved}, 100)
                 except ReachabilityError:
                     predicted = valid_angles[-1] if valid_angles else opened
-                    if reopen is None or predicted is None or predicted < 85:
+                    if reopen is None or predicted is None or predicted < recatch_floor:
                         raise
-                    reopen(float(np.clip(predicted, 85., 150.)))
+                    reopen(float(np.clip(predicted, recatch_floor, 150.)))
             self.support[side] = flap
         return result
 

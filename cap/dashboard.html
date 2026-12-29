@@ -6,6 +6,7 @@
 figure{margin:0;min-width:0}figcaption{padding-top:7px;color:var(--soft);font-size:13px}
 .screen{position:relative;display:grid;place-items:center;background:#101619;overflow:hidden;border-radius:5px;aspect-ratio:16/9}
 .screen img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+.screen .depth{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
 .screen img[hidden], [hidden]{display:none!important}.empty{font-size:13px;color:var(--soft)}
 .sensors{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:18px}
 .sensors .screen{aspect-ratio:16/11}.watch aside{align-self:start}
@@ -18,17 +19,169 @@ figure{margin:0;min-width:0}figcaption{padding-top:7px;color:var(--soft);font-si
 .meter .current{display:block;background:var(--mint);height:100%;border-radius:4px}
 .meter .peak{position:absolute;top:-3px;height:14px;width:3px;background:#ffbc70;transform:translateX(-50%);border-radius:2px}
 .bar-key{font-size:12px;color:var(--soft);margin-bottom:14px}.bar-key b{color:var(--mint)}.bar-key em{font-style:normal;color:#ffbc70}.safety{margin-top:16px;padding:10px 12px;border:1px solid var(--edge);border-radius:5px}.safety.good{color:var(--mint)}.safety.warn{color:var(--warn)}
-</style><style>.console-link{display:inline-block;padding:9px 13px;border:1px solid var(--mint);border-radius:5px;color:var(--mint);text-decoration:none;background:#1b2928;font-weight:600}.console-link:hover{background:#243b35}</style><main><header><h1>F1 / G2 双臂开箱实验台</h1><a class="console-link" href="http://127.0.0.1:8012/" target="_blank" rel="noopener">TCP 实时控制 ↗</a><label title="选择回放记录和下一次仿真的箱型">试验纸箱 <select id="carton"><option value="f5_rebound">F5 分段回弹纸箱 (400×300×300)</option>
-<option value="original">F5 原版弹簧纸箱 (400×300×300)</option>
-<option value="f4_rebound">F4 分段回弹纸箱 (400×300×200)</option>
-<option value="f4_original">F4 原版弹簧纸箱 (400×300×200)</option>
-<option value="f2s_rebound">F2S 分段回弹纸箱 (200×200×150)</option>
-<option value="f2s_original">F2S 原版弹簧纸箱 (200×200×150)</option>
-</select></label><label>运行记录 <select id="runs"><option value="">跟随最新运行</option></select></label></header>
-<div id="notice" role="status" class="sub">正在连接本地监控服务…</div>
+.run-meta{display:flex;flex-wrap:wrap;gap:6px 8px;font-size:12px}.run-meta span{display:inline-flex;gap:6px;align-items:baseline;padding:4px 8px;border:1px solid var(--edge);border-radius:5px;background:var(--panel);overflow-wrap:anywhere}.run-meta b{color:var(--soft);font-weight:400;white-space:nowrap}
+main{max-width:1520px;padding:24px clamp(14px,3vw,44px) 48px}
+header{display:grid;grid-template-columns:auto auto minmax(140px,.65fr) minmax(180px,1fr) auto;align-items:end;gap:12px;padding-bottom:16px;margin-bottom:16px}
+h1{font-size:clamp(19px,2vw,27px);align-self:center;line-height:1.25}
+button,.console-link,select,input[type=number]{min-height:36px;border:1px solid var(--edge);border-radius:6px}
+button,.console-link{display:inline-flex;align-items:center;justify-content:center;padding:7px 12px;background:#253238;color:var(--text);font:inherit;font-size:13px;white-space:nowrap}
+button:not(:disabled),summary{cursor:pointer}button:hover:not(:disabled){border-color:var(--mint)}
+button:disabled{opacity:.48}button.danger{color:#ffc2af}
+.console-link{color:var(--mint);text-decoration:none;background:#1b2928}.console-link:hover{background:#243b35}
+label.field{display:grid;gap:5px;min-width:0;color:var(--soft);font-size:12px}
+label.field select,label.field input[type=number]{width:100%;min-width:0;padding:6px 8px;background:#141d21;color:var(--text);font:inherit;font-size:14px;text-overflow:ellipsis}
+label.field input[readonly]{color:var(--soft);background:#202a2e}
+input[type=checkbox]{accent-color:var(--mint);width:16px;height:16px;margin:0}
+:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.studio{padding:0;background:linear-gradient(145deg,#1c2a2e,#192226 72%);border-color:#3a5154}
+.studio summary{padding:14px 16px;font-size:15px;font-weight:650}
+.studio summary::marker{color:var(--mint)}.studio summary:hover{color:var(--mint)}
+.dirty{color:#f5b278;font-size:12px;margin-left:8px;font-weight:400}
+.scene-config{border-top:1px solid var(--edge);padding:12px 16px}
+.scene-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 16px}
+.carton-setup{grid-column:span 2}
+.layout-box{min-width:0;margin:0;padding:9px 11px 11px;border:1px solid #3a4c50;border-radius:7px}
+.layout-box legend{color:var(--text);font-size:13px;padding:0 5px}
+.geometry,.properties,.sampling{display:grid;gap:10px}
+.geometry,.properties{grid-template-columns:repeat(3,minmax(0,1fr))}
+.geometry .full-row{grid-column:1/-1}
+.sampling{grid-template-columns:repeat(2,minmax(0,1fr))}
+.sampling .full-row{grid-column:1/-1}
+.check{display:flex;align-items:center;gap:8px;color:var(--text);font-size:13px;margin:3px 0}
+.advanced{border:1px solid var(--edge);border-radius:7px;margin-top:12px;background:#182226}
+.advanced summary{padding:10px 12px;font-size:13px}
+.advanced .scene-grid{padding:0 12px 12px}
+.advanced .layout-box{grid-column:1/-1}
+.jobs{padding:12px 16px;border-top:1px solid var(--edge)}
+.actions,.job-status{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.actions .primary{margin-left:auto;background:var(--mint);color:#12251e;border-color:var(--mint);font-weight:750}
+.actions .primary:hover:not(:disabled){background:#a8f5d7}
+.job-status{margin-top:10px;color:var(--soft);font-size:12px}
+.stage{border:1px solid #425354;border-radius:100px;padding:3px 9px;color:var(--text);background:#252f33}
+.stage[data-state=running],.stage[data-state=finished]{color:var(--mint);background:#1c3430;border-color:#355b4d}
+.stage[data-state=building_carton],.stage[data-state=starting_sim]{color:#f5cf93}
+.stage[data-state=failed],.stage[data-state=stopped]{color:var(--warn)}
+#jobRun{overflow-wrap:anywhere}
+.job-log summary{font-size:12px;padding:7px 0 0;color:var(--soft);width:fit-content}
+.job-log pre{max-height:230px;overflow:auto;background:#121a1e;border:1px solid var(--edge);border-radius:6px;padding:10px;margin:7px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 Consolas,monospace}
+#jobError{margin:8px 0 0;font-size:13px}
+.replay-context{margin-top:16px}.replay-context h2{font-size:13px;margin:0 0 7px;color:var(--text)}
+#notice{font-size:13px;margin:0 0 9px}.run-meta span{background:#172126}
+.metrics{margin:15px 0;padding:14px 0}
+.watch-heading{margin-bottom:12px}.watch-heading h2{margin:0}.watch-heading .line{justify-content:start;gap:10px}
+.watch{align-items:start}
+#depthToggle[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}
+@media(min-width:900px){
+  .jobs{display:grid;grid-template-columns:minmax(172px,auto) 1fr;gap:4px 12px}
+  .job-status{grid-column:1;grid-row:1;margin:0}.actions{grid-column:2;grid-row:1}
+  #jobError,.job-log{grid-column:1/-1}
+}
+@media(max-width:1100px){header{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) auto}h1{grid-column:span 2}.console-link{justify-self:end}.scene-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){
+  main{padding-top:15px}header{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:9px}
+  h1{grid-column:auto}.console-link{padding:6px;font-size:11px;min-height:32px}
+  header .field{grid-column:1/-1}#deleteRun{grid-column:1/-1;justify-self:start;min-height:32px}
+  .studio summary,.scene-config,.jobs{padding-left:11px;padding-right:11px}
+  .scene-grid,.geometry,.properties,.sampling{gap:9px}.properties{grid-template-columns:1fr 1fr}
+  .scene-grid>.layout-box{grid-column:1/-1}
+  .actions .primary{margin-left:0;flex:1 1 65%}.actions #stopRun{flex:1}
+}
+</style>
+<main>
+<header>
+  <h1>F1 / G2 双臂开箱实验台</h1>
+  <a class="console-link" href="http://127.0.0.1:8012/" target="_blank" rel="noopener">TCP 实时控制 ↗</a>
+  <label class="field">试验纸箱 <select id="carton"><option value="f5_rebound">F5 分段回弹纸箱 (400×300×300)</option></select></label>
+  <label class="field">运行记录 <select id="runs"><option value="">跟随最新运行</option></select></label>
+  <button id="deleteRun" type="button" class="danger" disabled>删除当前回放</button>
+</header>
+<form id="studioForm" class="panel studio">
+  <details id="sceneDrawer" open>
+    <summary>动态场景配置台 <span class="dirty" id="dirty" hidden>已修改，点击开始推理生效</span></summary>
+    <div class="scene-config">
+      <div class="scene-grid">
+        <label class="field">机器人 <select name="robot"><option value="f1">F1</option><option value="g2">G2</option></select></label>
+        <label class="field">相机配置 <select name="camera_rig"></select></label>
+        <label class="field">工位桌 <select name="table_model"></select></label>
+        <label class="field">物理模式 <select name="carton_physics"></select></label>
+        <fieldset class="layout-box carton-setup">
+          <legend>箱型与纸箱尺寸 / 位姿</legend>
+          <div class="geometry">
+            <label class="field full-row">箱型 <select name="carton"></select></label>
+            <label class="field">长 L (mm) <input name="length_mm" type="number" min="120" max="600" step="any" required></label>
+            <label class="field">宽 W (mm) <input name="width_mm" type="number" min="120" max="600" step="any" required></label>
+            <label class="field">高 H (mm) <input name="height_mm" type="number" min="120" max="600" step="any" required></label>
+            <label class="field">偏航角 (°) <input name="box_yaw_deg" type="number" min="-45" max="45" step="any" required></label>
+            <label class="field">ΔX (mm) <input name="box_offset_x_mm" type="number" min="-150" max="150" step="any" required></label>
+            <label class="field">ΔY (mm) <input name="box_offset_y_mm" type="number" min="-150" max="150" step="any" required></label>
+          </div>
+        </fieldset>
+        <fieldset class="layout-box">
+          <legend>纸箱与光照</legend>
+          <div class="sampling">
+            <label class="field">外观纹理 <select name="carton_appearance"></select></label>
+            <label class="field">接触复杂度 <select name="carton_contact"></select></label>
+            <label class="field">箱内填充 <select name="carton_contents"></select></label>
+            <label class="field">光照 <select name="lighting"></select></label>
+          </div>
+        </fieldset>
+        <fieldset class="layout-box">
+          <legend>传感器噪声与采样</legend>
+          <div class="sampling">
+            <label class="field full-row">传感器噪声 <select name="sensor_profile"></select></label>
+            <label class="field">场景种子 <input name="seed" type="number" step="1" required></label>
+            <label class="field">相机采样 <select name="camera_hz"><option value="5">5 Hz</option><option value="2">2 Hz</option><option value="1">1 Hz</option></select></label>
+            <label class="check full-row"><input name="gui" type="checkbox">显示 Isaac Sim GUI 窗口</label>
+          </div>
+        </fieldset>
+      </div>
+      <details class="advanced" id="advancedDrawer">
+        <summary>高级物理 / 几何参数</summary>
+        <div class="scene-grid">
+          <label class="field">桌面摩擦系数 <input name="table_friction" type="number" min="0.05" max="2" step="any" required></label>
+          <label class="field">箱体质量倍率 <input name="carton_mass_scale" type="number" min="0.2" max="5" step="any" required></label>
+          <label class="field">传感器种子 <input name="sensor_seed" type="number" step="1" placeholder="跟随场景种子"></label>
+          <label class="field">F1 推理策略 <select name="f1_policy"></select></label>
+          <label class="field">回合数 <input name="episodes" type="number" min="1" max="5" step="1" required></label>
+          <fieldset class="layout-box" id="customOverrides" disabled>
+            <legend>自定义纸箱覆盖参数</legend>
+            <div class="properties">
+              <label class="field">纸板厚度 (mm) <input name="thickness_mm" type="number" min="2" max="12" step="any" required></label>
+              <label class="field">外盖长度 (mm) <input name="outer_flap_mm" type="number" step="any" placeholder="自动"></label>
+              <label class="field">内盖长度 (mm) <input name="inner_flap_mm" type="number" step="any" placeholder="自动"></label>
+              <label class="field">翘曲倍率 <input name="warp_scale" type="number" max="1.5" step="any" required></label>
+              <label class="field">胶带舌长度 (mm) <input name="tab_length_mm" type="number" min="8" max="16" step="any" placeholder="自动"></label>
+              <label class="field">胶带舌卷曲 (mm) <input name="tab_curl_mm" type="number" min="3" max="6" step="any" placeholder="自动"></label>
+              <label class="field">纸板色调 <select name="shade"></select></label>
+              <label class="field">胶带 <select name="tape"></select></label>
+            </div>
+          </fieldset>
+        </div>
+      </details>
+    </div>
+  </details>
+  <div class="jobs">
+    <div class="actions">
+      <button id="loadReplay" type="button" disabled>从当前回放载入</button>
+      <button id="resetStudio" type="button">恢复默认</button>
+      <button id="startRun" class="primary" type="submit" disabled>▶ 开始动态开箱推理</button>
+      <button id="stopRun" class="danger" type="button" disabled>■ 停止</button>
+    </div>
+    <div class="job-status" role="status">
+      <b class="stage" id="jobStage" data-state="idle">空闲</b><span id="jobElapsed">0 s</span><span class="num" id="jobRun"></span>
+    </div>
+    <p id="jobError" class="warn" role="alert" hidden></p>
+    <details class="job-log" id="jobLog"><summary>实时控制台</summary><pre id="logTail"></pre></details>
+  </div>
+</form>
+<section class="replay-context" aria-labelledby="replayHeading">
+  <h2 id="replayHeading">当前回放</h2>
+  <div id="notice" role="status" class="sub">正在连接本地监控服务…</div>
+  <div id="runMeta" class="run-meta" hidden></div>
+</section>
 <section class="metrics"><div><small>已完成回合</small><strong id="episodes">—</strong></div><div><small>回合成功率</small><strong id="rate">—</strong></div><div><small>本回合达标箱盖</small><strong id="count">—</strong></div><div><small>仿真时间</small><strong id="sim">—</strong></div></section>
 <section class="panel">
-  <div class="line"><h2>仿真画面</h2><span id="stamp" class="sub" aria-live="off"></span></div>
+  <div class="line watch-heading"><h2>仿真画面</h2><div class="line"><span id="stamp" class="sub" aria-live="off"></span><button id="depthToggle" type="button" aria-pressed="false" disabled>显示深度</button></div></div>
   <div class="watch">
     <figure class="hero"><div class="screen"><img id="overview" alt="工位全景" hidden><span class="empty">等待画面</span></div><figcaption>工位全景</figcaption></figure>
     <aside><div class="line"><h2>箱盖状态</h2><small id="threshold"></small></div><div class="bar-key"><b>━ 当前角度</b>　<em>│ 截至此刻的最大值</em>　0–165°</div><div id="flaps"></div><div id="safety" class="safety">机器人本体安全检测：等待数据</div></aside>
@@ -55,6 +208,54 @@ function diagnosis(s){
   const e=s.attempts?.at(-1);
   return e ? names[e.flap]+' · '+(probeLabels[e.result]||e.result) : '';
 }
+const metaLabels={
+  camera_rig:{calibrated_real:'实机标定相机',nominal:'标称相机'},
+  table_model:{crank_605:'605mm 升降桌',crank_722:'722mm 升降桌',legacy:'标准工位桌'},
+  carton_physics:{free:'自由箱体',fixed:'固定箱体'},
+  carton_appearance:{legacy_plain:'原版素箱',kraft_clean:'干净牛皮纸',kraft_tape_slit:'牛皮纸胶带',clear_tape_glare:'透明胶带',heavy_stickers:'多贴纸',dusty_worn:'磨损积尘',stress_adversarial:'极端纹理',random:'随机纹理'},
+  carton_contact:{legacy_contact:'标准接触',tape_tabs:'胶带卷舌',warped_flaps:'箱盖翘曲',tabs_and_warp:'卷舌翘曲'},
+  carton_contents:{empty:'空箱',foam_and_wrap:'泡膜',kraft_insert:'牛皮纸内衬',random:'随机填充'},
+  lighting:{legacy:'原版光照',lab_overhead:'实验室顶灯',grazing_glare:'侧逆强反光',low_light_shadow:'低照度阴影',random:'随机光照'},
+  sensor_profile:{none:'无附加噪声',calibrated_real:'实测噪声',severe_glare:'强反光干扰',domain_random:'随机噪声'}
+};
+let metaKey='';
+function renderRunMeta(s){
+  const el=$('runMeta');
+  el.hidden=!s;
+  if(!s)return;
+  const label=(field,fallback)=>{
+    const value=s[field] ?? fallback;
+    return Object.hasOwn(metaLabels[field],value)?metaLabels[field][value]:value ?? '—';
+  };
+  const mm=m=>Math.round(1000*m);
+  const dimensions=s.carton_usd_dimensions_m ?? sizes[s.carton]?.map(value=>value/1000);
+  const yaw=s.initial_box_yaw_deg;
+  let size=Array.isArray(dimensions)&&dimensions.length===3&&dimensions.every(Number.isFinite)
+    ?dimensions.map(mm).join('×')+' mm':'';
+  if(Number.isFinite(yaw)&&yaw)size=[size,yaw+'°'].filter(Boolean).join(' · ');
+  const tableHeight=Number.isFinite(s.table_z_m)?' · 台面 '+mm(s.table_z_m)+' mm':'';
+  const chips=[
+    ['机器人',String(s.robot ?? 'g2').toUpperCase()],
+    ['相机配置',label('camera_rig','nominal')],
+    ['工位桌',label('table_model','legacy')+tableHeight],
+    ['物理模式',label('carton_physics','fixed')],
+    ['纸箱尺寸',size || '—'],
+    ['外观纹理',label('carton_appearance','legacy_plain')],
+    ['接触复杂度',label('carton_contact','legacy_contact')],
+    ['箱内填充',label('carton_contents','empty')],
+    ['光照',label('lighting','legacy')],
+    ['传感器噪声',label('sensor_profile','none')]
+  ];
+  const key=JSON.stringify(chips);
+  if(key===metaKey)return;
+  metaKey=key;
+  el.replaceChildren(...chips.map(([name,value])=>{
+    const chip=document.createElement('span'), title=document.createElement('b');
+    title.textContent=name;
+    chip.append(title,String(value));
+    return chip;
+  }));
+}
 function renderFlaps(s,threshold){
   const angle=v=>v==null?'—':v.toFixed(1)+'°';
   const renderSafety=s=>{const el=$('safety'),ok=s.safety_ok!==false&&!s.robot_collisions?.length;el.className='safety '+(ok?'good':'warn');const lock=s.locked_joint_max_error_deg==null?'':` · 躯干锁定误差 ${s.locked_joint_max_error_deg.toFixed(3)}°`;el.textContent=(ok?'机器人本体安全检测：未发现双臂碰撞':`机器人本体碰撞：${s.robot_collisions?.length||0} 次`)+lock};
@@ -80,9 +281,76 @@ function renderFlaps(s,threshold){
 }
 const cameras = ['overview','head','left','right'];
 let videoRun='', videoState=null, frames=[], frameKey='', generation=0, playEpoch=0, playing=false, loadingIndex='', indexEpoch=0;
+let depthMode=false, shownSample=null, depthEpoch=0, depthRequest=null;
+for(const cam of cameras.slice(1)){
+  const canvas=document.createElement('canvas');
+  canvas.className='depth';
+  canvas.hidden=true;
+  canvas.setAttribute('role','img');
+  canvas.setAttribute('aria-label',$(cam).alt+' 深度图');
+  $(cam).parentElement.append(canvas);
+}
+function clearDepth(){
+  depthEpoch++;
+  shownSample=null;
+  depthRequest?.abort();
+  $('depthToggle').disabled=true;
+  for(const cam of cameras.slice(1))$(cam).parentElement.querySelector('canvas').hidden=true;
+}
+function setDepthMode(on){
+  depthMode=on;
+  $('depthToggle').setAttribute('aria-pressed',String(on));
+  $('depthToggle').textContent=on?'显示 RGB':'显示深度';
+  if(on&&shownSample)showDepth(shownSample);
+  if(!on){
+    depthEpoch++;
+    depthRequest?.abort();
+    for(const cam of cameras.slice(1)){
+      const img=$(cam),canvas=img.parentElement.querySelector('canvas');
+      canvas.hidden=true;
+      if(shownSample)img.hidden=false;
+    }
+  }
+}
+$('depthToggle').onclick=()=>setDepthMode(!depthMode);
+async function showDepth({base,observation}){
+  depthRequest?.abort();
+  depthRequest=new AbortController();
+  const epoch=++depthEpoch, {signal}=depthRequest;
+  await Promise.all(cameras.slice(1).map(async cam=>{
+    const img=$(cam),canvas=img.parentElement.querySelector('canvas');
+    const shape=observation?.[cam]?.shape;
+    if(!shape){canvas.hidden=true;img.hidden=false;return}
+    try{
+      const response=await fetch(base+cam+'-depth.npy',{signal});
+      if(!response.ok)throw Error(response.status);
+      const buffer=await response.arrayBuffer();
+      if(epoch!==depthEpoch||!depthMode)return;
+      const [height,width]=shape, view=new DataView(buffer);
+      const format=view.getUint8(6), headerStart=format===1?10:12;
+      const headerSize=format===1?view.getUint16(8,true):view.getUint32(8,true);
+      const offset=headerStart+headerSize;
+      const header=new TextDecoder().decode(new Uint8Array(buffer,headerStart,headerSize));
+      // Isaac's recorder writes C-order NumPy float32 depth in metres.
+      if(view.getUint32(0)!==0x934e554d||!/['"]<f4['"]/.test(header)
+        ||!/['"]fortran_order['"]:\s*False/.test(header)||offset+4*width*height!==buffer.byteLength)throw Error('depth');
+      const metres=new Float32Array(buffer,offset,width*height);
+      canvas.width=width;canvas.height=height;
+      const ctx=canvas.getContext('2d'),image=ctx.createImageData(width,height);
+      for(let i=0;i<metres.length;i++){
+        const value=Number.isFinite(metres[i])&&metres[i]>0?Math.round(255*(1-Math.min(metres[i],3)/3)):0;
+        const pixel=i*4;
+        image.data[pixel]=image.data[pixel+1]=image.data[pixel+2]=value;
+        image.data[pixel+3]=255;
+      }
+      ctx.putImageData(image,0,0);
+      img.hidden=true;canvas.hidden=false;
+    }catch(e){if(epoch===depthEpoch&&depthMode){canvas.hidden=true;img.hidden=false}}
+  }));
+}
 function stopPlayback(){playEpoch++;playing=false;$('play').textContent='播放'}
 function clearImages(message){
-  generation++;frameKey='';
+  generation++;frameKey='';clearDepth();
   for(const cam of cameras){
     const img=$(cam); img.hidden=true;img.removeAttribute('src');
     const label=img.nextElementSibling;label.hidden=false;label.textContent=message;
@@ -100,8 +368,16 @@ async function showFrame(f, live){
     }));
     if(epoch!==generation)return;
     cameras.forEach((cam,i)=>{
-      const img=$(cam);img.src=tiles[i].src;img.hidden=false;img.nextElementSibling.hidden=true;
+      const img=$(cam),canvas=img.parentElement.querySelector('canvas');
+      img.src=tiles[i].src;img.hidden=depthMode&&canvas&&!canvas.hidden;img.nextElementSibling.hidden=true;
     });
+    const observation=f.observation;
+    shownSample={base,observation};
+    $('depthToggle').disabled=!cameras.slice(1).some(cam=>observation?.[cam]?.shape);
+    if(depthMode){
+      if($('depthToggle').disabled)setDepthMode(false);
+      else showDepth(shownSample);
+    }
     if(f.angles)renderFlaps(f,videoState.threshold);
     else renderFlaps({sim_s:f.sim_s},videoState.threshold);
     $('stamp').textContent=(live?'实时':'回放')+' · 第 '+f.episode+' 回合 · '+f.sim_s.toFixed(2)+' s · '+phase(f.phase);
@@ -132,7 +408,7 @@ function updateVideo(s){
     for(const c of cameras)if($(c).hidden)$(c).nextElementSibling.textContent=msg;
     return;
   }
-  const ended=['finished','error'].includes(s.status);
+  const ended=['finished','error','stopped'].includes(s.status);
   $('review').hidden=!ended;
   if(!ended){showFrame(s.frame,true);return}
   const select=$('reviewEpisode');
@@ -156,13 +432,224 @@ $('play').onclick=async()=>{
   }
   if(playEpoch===epoch)stopPlayback();
 };
+const form=$('studioForm'), field=name=>form.elements.namedItem(name);
+const sizes={f5_rebound:[400,300,300],f4_rebound:[400,300,200],f2s_rebound:[200,200,150],
+  original:[400,300,300],f4_original:[400,300,200],f2s_original:[200,200,150]};
+const dimensions=['length_mm','width_mm','height_mm'];
+const originals=['original','f4_original','f2s_original'];
+const defaultConfig={
+  robot:'f1',camera_rig:'calibrated_real',table_model:'crank_605',carton_physics:'fixed',carton:'f5_rebound',
+  length_mm:400,width_mm:300,height_mm:300,box_yaw_deg:0,box_offset_x_mm:0,box_offset_y_mm:0,
+  carton_appearance:'legacy_plain',carton_contact:'legacy_contact',carton_contents:'empty',lighting:'legacy',
+  sensor_profile:'calibrated_real',seed:7,camera_hz:5,gui:false,table_friction:.35,carton_mass_scale:1,
+  sensor_seed:null,f1_policy:'auto',episodes:1,thickness_mm:6,outer_flap_mm:null,inner_flap_mm:null,
+  warp_scale:1,tab_length_mm:null,tab_curl_mm:null,shade:null,tape:null
+};
+const studioChoices={
+  ...metaLabels,
+  carton:{f5_rebound:'F5 分段回弹',f4_rebound:'F4 分段回弹',f2s_rebound:'F2S 分段回弹',
+    original:'F5 原版弹簧',f4_original:'F4 原版弹簧',f2s_original:'F2S 原版弹簧',custom:'自定义纸箱'},
+  f1_policy:{auto:'自动',standard:'标准',stabilized:'稳定化'},
+  shade:{'':'自动',kraft:'牛皮纸',dark:'深色',grey:'灰色',white:'白色'},
+  tape:{'':'自动',bopp:'透明胶带',kraft:'牛皮纸胶带',printed:'印刷胶带',colored:'彩色胶带',none:'无胶带'}
+};
+for(const [key,choices] of Object.entries(studioChoices)){
+  field(key).replaceChildren(...Object.entries(choices).map(([value,label])=>new Option(label,value)));
+}
+
+function syncEditor(){
+  const g2=field('robot').value==='g2';
+  const restrictions={camera_rig:'nominal',table_model:'legacy',carton_physics:'fixed'};
+  for(const [key,value] of Object.entries(restrictions)){
+    const select=field(key);
+    if(g2)select.value=value;
+    select.disabled=g2;
+  }
+  for(const value of originals)field('carton').querySelector(`option[value="${value}"]`).disabled=!g2;
+  if(!g2&&originals.includes(field('carton').value))field('carton').value=defaultConfig.carton;
+  const custom=field('carton').value==='custom';
+  const size=sizes[field('carton').value];
+  dimensions.forEach((name,i)=>{
+    field(name).readOnly=!custom;
+    if(size)field(name).value=size[i];
+  });
+  for(const key of ['carton_appearance','carton_contents']){
+    const select=field(key);
+    select.querySelector('option[value="random"]').disabled=!custom;
+    if(!custom&&select.value==='random')select.value=defaultConfig[key];
+  }
+  $('customOverrides').disabled=!custom;
+  const override=custom&&field('carton_appearance').value==='random';
+  field('shade').disabled=field('tape').disabled=!override;
+}
+
+function editorConfig(){
+  const config={};
+  for(const name of Object.keys(defaultConfig)){
+    const input=field(name);
+    if(input.matches(':disabled')&&!['camera_rig','table_model','carton_physics'].includes(name))continue;
+    if(input.readOnly)continue;
+    if(input.type==='checkbox')config[name]=input.checked;
+    else if(input.type==='number')config[name]=input.value===''?null:input.valueAsNumber;
+    else if(name==='camera_hz')config[name]=Number(input.value);
+    else config[name]=input.value||null;
+  }
+  return config;
+}
+
+let editorBaseline,viewedReplay=null,job=null,requestPending=false,jobPolling=false,jobRevision=0,followedRun='';
+const activeStages=['building_carton','starting_sim','running'];
+const jobActive=()=>activeStages.includes(job?.status);
+function updateDirty(){
+  $('dirty').hidden=JSON.stringify(editorConfig())===editorBaseline;
+}
+function fillEditor(config,{saved=false}={}){
+  for(const [key,value] of Object.entries({...defaultConfig,...config})){
+    const input=field(key);
+    if(!input||!Object.hasOwn(defaultConfig,key))continue;
+    if(input.type==='checkbox')input.checked=value===true;
+    else input.value=value??'';
+  }
+  syncEditor();
+  if(saved)editorBaseline=JSON.stringify(editorConfig());
+  updateDirty();
+}
+fillEditor(defaultConfig,{saved:true});
+form.addEventListener('input',event=>{
+  if(!event.target.name)return;
+  syncEditor();
+  updateDirty();
+});
+form.addEventListener('invalid',event=>{
+  const drawer=event.target.closest('details');
+  if(drawer){drawer.open=true;$('sceneDrawer').open=true}
+},true);
+
+function replayConfig(state){
+  if(state.studio_config)return state.studio_config;
+  const config={};
+  for(const key of Object.keys(defaultConfig)){
+    const value=state[key];
+    const choices=studioChoices[key];
+    if(value!=null&&(!choices||Object.hasOwn(choices,value)))config[key]=value;
+  }
+  config.box_yaw_deg=state.initial_box_yaw_deg??0;
+  [config.box_offset_x_mm,config.box_offset_y_mm]=(state.box_offset_m??[0,0]).map(m=>m*1000);
+  config.episodes=Math.max(1,Math.min(5,state.total||1));
+  config.camera_hz=[1,2,5].includes(state.camera_hz)?state.camera_hz:5;
+  config.f1_policy=state.requested_f1_policy??state.f1_policy??'auto';
+  if(config.sensor_seed===config.seed)config.sensor_seed=null;
+  if(state.carton==='custom'&&state.carton_usd_dimensions_m?.length===3){
+    dimensions.forEach((key,i)=>config[key]=Number((state.carton_usd_dimensions_m[i]*1000).toFixed(3)));
+  }
+  return config;
+}
+
+function updateActions(){
+  $('startRun').disabled=requestPending||!job||jobActive();
+  $('stopRun').disabled=requestPending||!jobActive();
+  $('loadReplay').disabled=!viewedReplay;
+  $('deleteRun').disabled=requestPending||!viewedReplay?.run||
+    (jobActive()&&job.run_id===viewedReplay.run);
+}
+function jobError(message){
+  $('jobError').textContent=message;
+  $('jobError').hidden=!message;
+}
+function displayJob(next,follow=false){
+  job=next;
+  $('jobStage').textContent=next.stage_label;
+  $('jobStage').dataset.state=next.status;
+  $('jobElapsed').textContent=next.elapsed_s.toFixed(1)+' s';
+  $('jobRun').textContent=next.run_id??'';
+  const log=$('logTail'),text=next.log_tail.join('\n');
+  if(log.textContent!==text){
+    const tail=log.scrollTop+log.clientHeight>=log.scrollHeight-16;
+    log.textContent=text;
+    if(tail)log.scrollTop=log.scrollHeight;
+  }
+  if(next.error&&next.status==='failed'&&!requestPending)jobError(next.error);
+  if(next.run_id&&next.run_id!==followedRun&&(follow||jobActive())){
+    followedRun=next.run_id;
+    selectReplay(next.carton,next.run_id);
+  }
+  updateActions();
+}
+
+async function post(path,data){
+  const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  if(response.status===204)return;
+  const body=await response.json().catch(()=>({}));
+  if(!response.ok)throw Error(body.error||`请求失败 (HTTP ${response.status})`);
+  return body;
+}
+async function pollJob(){
+  if(jobPolling||requestPending)return;
+  jobPolling=true;
+  const revision=jobRevision;
+  try{
+    const response=await fetch('/api/run/status',{cache:'no-store'});
+    if(!response.ok)throw Error(response.status);
+    const data=await response.json();
+    if(revision===jobRevision)displayJob(data,Boolean(data.job_id&&job?.job_id===data.job_id));
+  }catch(e){
+    if(!job)$('jobStage').textContent='等待任务服务';
+  }finally{jobPolling=false}
+}
+
+async function submitAction(action){
+  if(requestPending)return;
+  requestPending=true;
+  jobRevision++;
+  jobError('');
+  updateActions();
+  try{await action()}catch(e){jobError(e.message)}
+  finally{requestPending=false;updateActions();pollJob()}
+}
+$('resetStudio').onclick=()=>{fillEditor(defaultConfig);jobError('')};
+$('loadReplay').onclick=()=>{if(viewedReplay){fillEditor(replayConfig(viewedReplay),{saved:true});jobError('')}};
+form.onsubmit=event=>{
+  event.preventDefault();
+  if($('startRun').disabled)return;
+  const config=editorConfig();
+  submitAction(async()=>{
+    const result=await post('/api/run/start',config);
+    editorBaseline=JSON.stringify(config);
+    updateDirty();
+    displayJob(result,true);
+  });
+};
+$('stopRun').onclick=()=>submitAction(async()=>displayJob(await post('/api/run/stop',{})));
+$('deleteRun').onclick=()=>{
+  const run=viewedReplay?.run,category=$('carton').value;
+  if(!run||!confirm(`确定删除回放 ${run}？此操作无法撤销。`))return;
+  submitAction(async()=>{
+    await post('/api/run/delete',{run_id:run});
+    if(viewedReplay?.run===run&&$('carton').value===category)selectReplay(category);
+  });
+};
+
 let prev='',busy=false, cartonReady=false, saving=false;
+function selectReplay(carton,run=''){
+  const selector=$('carton'),runs=$('runs');
+  if(!Array.from(selector.options).some(o=>o.value===carton))selector.add(new Option(studioChoices.carton[carton],carton));
+  selector.value=carton;
+  cartonReady=true;
+  runs.replaceChildren(new Option('跟随最新运行',''));
+  if(run)runs.add(new Option(run,run));
+  runs.value=run;
+  prev='';
+  viewedReplay=null;
+  updateActions();
+  updateVideo(null);
+  refresh();
+}
 $('carton').onchange=async()=>{
   const box=$('carton');box.disabled=true;saving=true;
+  const category=box.value;
   try{
-    const response=await fetch('/api/carton',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({carton:box.value})});
-    if(!response.ok)throw Error(response.status);
-    $('runs').replaceChildren(new Option('跟随最新运行',''));prev='';updateVideo(null);
+    await post('/api/carton',{carton:category});
+    if(box.value===category)selectReplay(category);
   }catch(e){cartonReady=false;$('notice').textContent='箱型保存失败，请重试';}
   finally{saving=false;box.disabled=false;refresh()}
 };
@@ -170,8 +657,12 @@ async function refresh(){if(busy||saving)return;busy=true;try{
 const chosen=$('runs').value,selector=$('carton'),box=selector.value;
 const resp=await fetch('/api/state?run='+encodeURIComponent(chosen)+(cartonReady?'&carton='+encodeURIComponent(box):''),{cache:'no-store'});
 if(resp.status===400)cartonReady=false;
+if(resp.status===404&&chosen&&chosen===$('runs').value&&box===selector.value){
+  selectReplay(box);
+  return;
+}
 if(!resp.ok)throw Error(resp.status);
-const {runs,state:s,carton,models}=await resp.json();
+const {runs,run_labels,state:s,carton,models}=await resp.json();
 if(saving||box!==selector.value||chosen!==$('runs').value)return;
 const entries=Object.entries(models);
 if(entries.length!==selector.options.length||entries.some(([value,label],i)=>selector.options[i].value!==value||selector.options[i].text!==label)){
@@ -179,15 +670,21 @@ if(entries.length!==selector.options.length||entries.some(([value,label],i)=>sel
 }
 selector.value=carton;
 cartonReady=true;
-if(prev!==runs.join()){prev=runs.join();$('runs').replaceChildren(new Option('跟随最新运行',''),...runs.map(v=>new Option(v,v)));$('runs').value=chosen}
-if(!s){$('notice').textContent='此箱型还没有运行记录 · 下次启动 run_cap.py 将使用所选箱型';updateVideo(null);renderFlaps({},85);$('episodes').textContent=$('rate').textContent='—';$('history').replaceChildren();$('policy').textContent='';return}
-const h=s.history||[],angle=v=>v==null?'—':v.toFixed(1)+'°',status={starting:'正在启动 Isaac Sim',running:'运行中',finished:'已结束',error:'运行异常'};const stale=['starting','running'].includes(s.status)&&Date.now()/1000-s.updated>30;
+const options=runs.map(id=>[id,run_labels?.[id] || id]), optionsKey=JSON.stringify(options);
+if(prev!==optionsKey){prev=optionsKey;$('runs').replaceChildren(new Option('跟随最新运行',''),...options.map(([id,label])=>new Option(label,id)));$('runs').value=chosen}
+viewedReplay=s;
+updateActions();
+renderRunMeta(s);
+if(!s){$('notice').textContent='此箱型还没有运行记录';updateVideo(null);renderFlaps({},85);$('episodes').textContent=$('rate').textContent='—';$('history').replaceChildren();$('policy').textContent='';return}
+const h=s.history||[],angle=v=>v==null?'—':v.toFixed(1)+'°',status={starting:'正在启动 Isaac Sim',running:'运行中',finished:'已结束',error:'运行异常',stopped:'已停止'};const stale=['starting','running'].includes(s.status)&&Date.now()/1000-s.updated>30;
 $('notice').textContent=[s.mode==='train'?'参数训练':'固定策略评估',status[s.status],s.episode?'第 '+s.episode+' 回合':'',phase(s.phase),diagnosis(s),stale?'等待新的仿真数据':'',s.error||''].filter(Boolean).join('　·　');
 $('episodes').textContent=h.length+' / '+s.total;$('rate').textContent=h.length?Math.round(100*h.filter(x=>x.success).length/h.length)+'%':'—';
 if(!s.frame)renderFlaps(s,s.threshold);updateVideo(s);
 
 $('policy').textContent=s.params?'躯干 '+s.params.lean+'°　切入偏移 '+Math.round(s.params.depth*1000)+' mm':'';
 $('history').replaceChildren(...[...h].reverse().map(v=>{let tr=document.createElement('tr');const offset=v.box_offset_m?.slice(0,2).map(m=>(m*1000).toFixed(2)).join(' / ')||'—';for(const x of [v.episode,offset,v.success?'成功':'未达标',v.count+' / 4',...keys.map(k=>angle(v.peaks[k])),v.min_joint_margin_deg==null?'—':(Math.abs(v.min_joint_margin_deg)<.0005?'≈0':v.min_joint_margin_deg.toFixed(3))+'°'+(v.joint_margin_ok?'':' · 未达 '+v.joint_margin_threshold_deg+'°'),diagnosis(v)||'—']){let td=tr.insertCell();td.textContent=x}return tr}));}catch(e){$('notice').textContent='监控连接中断 · 正在重连'}finally{busy=false}}
-$('runs').onchange=refresh;refresh();setInterval(refresh,200);
+$('runs').onchange=()=>{viewedReplay=null;updateActions();refresh()};
+refresh();setInterval(refresh,200);
+pollJob();setInterval(pollJob,650);
 </script></html>
 

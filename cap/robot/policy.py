@@ -1016,6 +1016,13 @@ def main(robot: CheckedRobotActions, carton: VisualCartonFeedback, params, *, at
 
 
 def main(robot, carton, params, *, attempts=None) -> bool:
+    if attempts is not None and getattr(carton, "yaw", 0.):
+        from .attempts import Attempts
+        from .policy_f1_free import CartonFrame, LocalArms
+
+        carton = CartonFrame(carton)
+        robot = LocalArms(robot, carton)
+        attempts = Attempts(robot, carton, attempts.emit)
     front, back, il, ir = FLAPS
     center = (carton.hinge_position(front) + carton.hinge_position(back)) / 2
     p = {}

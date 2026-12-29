@@ -24,9 +24,34 @@
 
 [查看纸箱、机器人和六种工位组合的高清预览](../docs/simulation.md#三维资产与工位预览)
 
+## 纸箱外观与接触
+
+在仿真启动前，先选 `cartonModel`，再在同一 `Box` 上独立选择 `cartonAppearance`、`cartonContact` 和 `cartonContents`。默认的 `legacy_plain`、`legacy_contact` 和 `empty` 保留原九块板。
+
+- `--carton-appearance` 另可选 `kraft_clean`、`kraft_tape_slit`、`clear_tape_glare`、`heavy_stickers`、`dusty_worn` 或 `stress_adversarial`。仅 `legacy_plain` 支持 `--visual-stress`。
+- `--carton-contact` 另可选 `tape_tabs`、`warped_flaps` 或 `tabs_and_warp`。卷舌和翘曲板由随盖运动的刚性凸包组成。胶带沿中缝预切，透明胶带通过纸面底色、粗糙度和清漆贴图表现。该模型不模拟胶带剥离或纸板弹塑性。
+- `--carton-contents` 另可选 `foam_and_wrap`（白色珍珠棉、红色气泡膜）或 `kraft_insert`（内盒、牛皮纸垫）。填充物的碰撞凸包固定在 `CartonBody/Contents`。生成自定义箱时使用 `--contents`，还可选 `random`，实际选择写入清单。
+- `--lighting` 默认 `legacy`，另可选 `lab_overhead`、`grazing_glare`、`low_light_shadow` 或 `random`。只在会话层修改灯光。
+- `--sensor-profile` 默认 `none`，另可选 `calibrated_real`、`severe_glare` 或 `domain_random`。`--sensor-seed` 默认沿用 `--seed`。三路机载相机在同一物理步共用退化后的帧，总览相机不变。每回合的选择、种子及采样参数记录在 `live.json`。标定文件位于 `cap/environment/sensor_calibration_real.json`，反光丢点是压力测试假设，单帧实拍无法确定其因果关系。
+
+在项目根目录执行以下 PowerShell 命令。第一条启动 F1 回弹箱示例，第二条在本地生成自定义箱。
+
+```powershell
+& E:\isaac-sim-6.2.0\python.bat run_cap.py --robot f1 --attempts --carton f5_rebound --carton-appearance stress_adversarial --carton-contact tabs_and_warp
+& E:\isaac-sim-6.2.0\python.bat asset\build_carton_materials.py --custom --length-mm 320 --width-mm 240 --height-mm 180 --appearance random --contact tabs_and_warp --seed 42 --output .\custom\seed42\carton.usd
+```
+
+生成器省略 `--custom` 时重建三种标准箱及贴图。自定义模式下可用 `--thickness-mm`、`--outer-flap-mm`、`--inner-flap-mm`、`--warp-scale`、`--tab-length-mm` 和 `--tab-curl-mm` 指定几何参数。`--appearance random` 还支持 `--shade` 和 `--tape`。请随 USD 一起复制相邻的 `textures/`。同一目录的 `manifest.json` 记录最近一次生成结果，各箱另有同名的 `.manifest.json`。
+
+自定义箱默认使用弹簧铰链，也可由 `CartonHinges` 接管回弹。自定义尺寸不会自动加入工位的六种型号或视觉定位器的尺寸目录。
+
 ## 机器人与相机
 
 运行所需的相机参数随 USD 保存。F1 策略另读取 [关节和末端标定](f1/joint_mapping.json)，G2 的参考初始姿态见 [initial_pose_locked.json](g2/initial_pose_locked.json)。原始厂商 URDF 和网格保留在本地，已生成的 USD 可独立加载。
+
+F1 的 `/F1` 提供 `cameraRig` 变体，默认使用 `nominal`。通过 `run_cap.py --robot f1 --camera-rig calibrated_real` 启用实机标定，头部按 640 × 360 渲染（近裁剪 35 mm），双腕按 640 × 480 渲染（近裁剪 30 mm），并写入实测内参与 5 项 Brown 畸变。使用 Isaac Sim 6.2 的 `python.bat asset/f1/build_f1_cameras.py` 从 [标定快照](f1/camera_rig_calibrated_real.json) 重新生成变体，添加 `--check` 可检查 USD 中的外参、镜头与裁剪参数。
+
+F1 主场景 `/UnboxingWorkcellF1/Workcell/Worktable` 同时提供 `worktableModel` 变体（默认 `legacy`，可选 `crank_605` / `crank_722`），通过 `run_cap.py --robot f1 --table crank_605` 切换。
 
 下表路径相对于机器人根节点。在主场景中，机器人位于 `/UnboxingWorkcellG2/Robot/G2`。
 

@@ -1,0 +1,654 @@
+{
+  "capture": "scene_20261225T063038Z_99e40ce9abbf",
+  "units": "meters except where marked, Z16 zero invalid",
+  "image_span_ms": 39.45835,
+  "notes": [
+    "One unsynchronized scene. Spatial RMS includes texture and surface shape. It is not a temporal noise measurement.",
+    "Raw optical depth is unaligned. Depth-to-color translation is distinct from the stereo baseline. Sim retains aligned zero-distortion 480x300 head and 640x360 wrists.",
+    "Hard minimum ranges, effective shadow caps, dark and glare priors and jitter are modeling assumptions. No surface or invalid-cause labels. Valid samples below 70 mm exist.",
+    "Hole association uses raw invalid pixels projected at nearest supported depth. The brightest decile is a relative highlight proxy."
+  ],
+  "methods": {
+    "range": "16x16 fully valid tiles 0.07 to 2 m. Fit inverse Z against x,y and constant. Reject range spread above 14% and RMS above 1.6+6 Z^2 mm. Fit nonnegative sigma0^2+k^2 Z^4 to median tile RMS squared per 20 cm bin minus 1/12 mm^2 for quantization, weighting residuals by sqrt(count)/(1+RMS^2).",
+    "edge": "Horizontal invalid runs 1-99 px between valid depths below 3 m differing by >45 mm. Effective coefficient = median width / absolute inverse-depth jump. Signed width order is negative then positive. Borders use first/last return below 3 m.",
+    "mixed": "Six valid samples at rim ROI with center jump >25 mm and endpoint gap >50 mm. Count interior values at 10-90% of gap. Slanted surfaces can also produce intermediate returns.",
+    "photometry": "8-bit luma mean and SD, channel ratios include surface color. High frequency sigma uses median absolute second-difference product / (6 x 0.67449).",
+    "near": "Neighborhood of raw returns below 1.6 times cutoff, dilated six pixels. No Gemini returns this close. Missing cause is unknown.",
+    "registration": "Undistort depth rays, transform with T_color_depth and project with Brown distortion. Z-buffer closest sample at native color size with 2x2 splats for head upsampling and nearest pixel for wrists. Metrics for holes use raw Z16."
+  },
+  "cameras": {
+    "head": {
+      "sim_name": "head",
+      "hardware": "Orbbec Gemini 335Lg",
+      "color_wh": [
+        1280,
+        720
+      ],
+      "depth_wh": [
+        848,
+        480
+      ],
+      "color_K": [
+        [
+          606.447509765625,
+          0.0,
+          644.6891479492188
+        ],
+        [
+          0.0,
+          606.534912109375,
+          359.3231506347656
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "brown_D": [
+        -0.029302168637514114,
+        0.03407461941242218,
+        0.00028126908000558615,
+        0.0002077411045320332,
+        -0.012083918787539005,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "aligned_to_color": false,
+      "depth_to_color_x_mm": -23.79675259556632,
+      "pair_skew_ms": 33.39099884033203,
+      "valid_fraction": 0.8781741352201258,
+      "min_valid_m": 0.447,
+      "below_cutoff_valid_px": 0,
+      "near_neighborhood": {
+        "n": 0,
+        "invalid": null
+      },
+      "quantum_mm": 1,
+      "scale_m_per_unit": 0.001,
+      "saturated_65535": 81,
+      "edge": {
+        "border_left_right_p10_50_90_px": [
+          [
+            41.0,
+            50.5,
+            92.0
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "shadow_width_p10_50_90_px": [
+          3.0,
+          9.0,
+          38.0
+        ],
+        "shadow_samples": 1227,
+        "shadow_by_jump_median_px": [
+          14.0,
+          5.0
+        ],
+        "effective_disparity_px_m": 37.82536912751677,
+        "rim_edge_roi": [
+          335,
+          320,
+          545,
+          479
+        ],
+        "edge_samples": 81,
+        "mixed_fraction": 0.024691358024691357,
+        "transition_mean_px": 0.024691358024691357
+      },
+      "regions": {
+        "tape_rim": {
+          "rgb_roi": [
+            540,
+            630,
+            789,
+            663
+          ],
+          "p90": 107.0,
+          "all": {
+            "n": 3816,
+            "invalid": 0.0
+          },
+          "bright": {
+            "n": 383,
+            "invalid": 0.0
+          },
+          "other": {
+            "n": 3433,
+            "invalid": 0.0
+          },
+          "over_220": {
+            "n": 0,
+            "invalid": null
+          }
+        },
+        "walnut": {
+          "rgb_roi": [
+            811,
+            569,
+            980,
+            711
+          ],
+          "p90": 45.0,
+          "all": {
+            "n": 11031,
+            "invalid": 0.0
+          },
+          "bright": {
+            "n": 1129,
+            "invalid": 0.0
+          },
+          "other": {
+            "n": 9902,
+            "invalid": 0.0
+          },
+          "over_220": {
+            "n": 0,
+            "invalid": null
+          }
+        },
+        "matte": {
+          "rgb_roi": [
+            550,
+            572,
+            776,
+            618
+          ],
+          "p90": 85.0,
+          "all": {
+            "n": 4837,
+            "invalid": 0.0
+          },
+          "bright": {
+            "n": 1027,
+            "invalid": 0.0
+          },
+          "other": {
+            "n": 3810,
+            "invalid": 0.0
+          },
+          "over_220": {
+            "n": 0,
+            "invalid": null
+          }
+        }
+      },
+      "rgb": {
+        "mean": 128.05177191840278,
+        "contrast_sd": 46.86203279908547,
+        "channel_means": [
+          129.48357747395832,
+          127.55769965277777,
+          126.8340625
+        ],
+        "rgb_over_green": [
+          1.0150980915023,
+          1.0,
+          0.9943269817913967
+        ],
+        "hf_sigma_dn": 0.7413008809089661
+      },
+      "range_m_rms_mm_patch_count": [
+        [
+          0.5551484375,
+          1.4824352402120904,
+          27
+        ],
+        [
+          0.67883984375,
+          2.2777651152946823,
+          19
+        ],
+        [
+          0.90875390625,
+          1.2562076716575306,
+          485
+        ],
+        [
+          1.082666015625,
+          1.709936408377723,
+          368
+        ],
+        [
+          1.2713984375,
+          2.419538083581392,
+          147
+        ],
+        [
+          1.5018359375,
+          3.025820226684084,
+          79
+        ],
+        [
+          1.686533203125,
+          4.118175454044371,
+          46
+        ]
+      ],
+      "sigma0_mm": 0.5957047357260348,
+      "k_mm_per_m2": 1.3510267111199528,
+      "min_depth_m": 0.25
+    },
+    "wrist_a": {
+      "sim_name": "right",
+      "hardware": "Intel RealSense D405",
+      "color_wh": [
+        640,
+        480
+      ],
+      "depth_wh": [
+        640,
+        480
+      ],
+      "color_K": [
+        [
+          394.5643005371094,
+          0.0,
+          317.593505859375
+        ],
+        [
+          0.0,
+          394.1805419921875,
+          233.2411346435547
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "brown_D": [
+        -0.054679371416568756,
+        0.058924898505210876,
+        0.00043344576261006296,
+        0.0002655131684150547,
+        -0.019977916032075882
+      ],
+      "aligned_to_color": false,
+      "depth_to_color_x_mm": -0.009426440556126181,
+      "pair_skew_ms": 0.3039836883544922,
+      "valid_fraction": 0.7555501302083333,
+      "min_valid_m": 0.056,
+      "below_cutoff_valid_px": 12436,
+      "near_neighborhood": {
+        "n": 49190,
+        "invalid": 0.21321406789997968
+      },
+      "quantum_mm": 1,
+      "scale_m_per_unit": 0.001,
+      "saturated_65535": 0,
+      "edge": {
+        "border_left_right_p10_50_90_px": [
+          [
+            8.0,
+            108.0,
+            170.10000000000002
+          ],
+          [
+            0.0,
+            0.0,
+            20.100000000000023
+          ]
+        ],
+        "shadow_width_p10_50_90_px": [
+          1.0,
+          6.0,
+          23.0
+        ],
+        "shadow_samples": 1931,
+        "shadow_by_jump_median_px": [
+          6.0,
+          6.0
+        ],
+        "effective_disparity_px_m": 7.509942,
+        "rim_edge_roi": [
+          320,
+          80,
+          608,
+          350
+        ],
+        "edge_samples": 201,
+        "mixed_fraction": 0.900497512437811,
+        "transition_mean_px": 3.383084577114428
+      },
+      "regions": {
+        "tape_rim": {
+          "rgb_roi": [
+            347,
+            240,
+            567,
+            282
+          ],
+          "p90": 223.0,
+          "all": {
+            "n": 9015,
+            "invalid": 0.0
+          },
+          "bright": {
+            "n": 947,
+            "invalid": 0.0
+          },
+          "other": {
+            "n": 8068,
+            "invalid": 0.0
+          },
+          "over_220": {
+            "n": 1075,
+            "invalid": 0.0
+          }
+        },
+        "walnut": {
+          "rgb_roi": [
+            205,
+            389,
+            610,
+            473
+          ],
+          "p90": 112.0,
+          "all": {
+            "n": 34079,
+            "invalid": 0.0
+          },
+          "bright": {
+            "n": 4214,
+            "invalid": 0.0
+          },
+          "other": {
+            "n": 29865,
+            "invalid": 0.0
+          },
+          "over_220": {
+            "n": 0,
+            "invalid": null
+          }
+        },
+        "matte": {
+          "rgb_roi": [
+            367,
+            201,
+            550,
+            238
+          ],
+          "p90": 221.0,
+          "all": {
+            "n": 6771,
+            "invalid": 0.013587357849652931
+          },
+          "bright": {
+            "n": 779,
+            "invalid": 0.0
+          },
+          "other": {
+            "n": 5992,
+            "invalid": 0.015353805073431242
+          },
+          "over_220": {
+            "n": 897,
+            "invalid": 0.0
+          }
+        }
+      },
+      "rgb": {
+        "mean": 117.66857421875,
+        "contrast_sd": 73.54732559559201,
+        "channel_means": [
+          115.5258984375,
+          119.08464518229167,
+          116.41068359375
+        ],
+        "rgb_over_green": [
+          0.9701158219068123,
+          1.0,
+          0.9775457063801262
+        ],
+        "hf_sigma_dn": 0.7413008809089661
+      },
+      "range_m_rms_mm_patch_count": [
+        [
+          0.0759140625,
+          0.28969728734082956,
+          59
+        ],
+        [
+          0.393005859375,
+          1.0980971834039286,
+          6
+        ],
+        [
+          0.480376953125,
+          0.9560962745549365,
+          342
+        ],
+        [
+          0.63585546875,
+          2.758138019086008,
+          11
+        ],
+        [
+          0.95935546875,
+          5.146271951855158,
+          5
+        ],
+        [
+          1.1307734375,
+          5.277183102185858,
+          13
+        ]
+      ],
+      "sigma0_mm": 0.0,
+      "k_mm_per_m2": 4.0583225337871465,
+      "min_depth_m": 0.07
+    },
+    "wrist_b": {
+      "sim_name": "left",
+      "hardware": "Intel RealSense D405",
+      "color_wh": [
+        640,
+        480
+      ],
+      "depth_wh": [
+        640,
+        480
+      ],
+      "color_K": [
+        [
+          394.5130615234375,
+          0.0,
+          325.8589172363281
+        ],
+        [
+          0.0,
+          394.0770568847656,
+          236.58612060546875
+        ],
+        [
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "brown_D": [
+        -0.05500059574842453,
+        0.05884692445397377,
+        0.0008889602613635361,
+        6.383742584148422e-05,
+        -0.02002212405204773
+      ],
+      "aligned_to_color": false,
+      "depth_to_color_x_mm": -0.008366777365154121,
+      "pair_skew_ms": 0.30493736267089844,
+      "valid_fraction": 0.7287369791666667,
+      "min_valid_m": 0.063,
+      "below_cutoff_valid_px": 615,
+      "near_neighborhood": {
+        "n": 49965,
+        "invalid": 0.3865705994195937
+      },
+      "quantum_mm": 1,
+      "scale_m_per_unit": 0.001,
+      "saturated_65535": 284,
+      "edge": {
+        "border_left_right_p10_50_90_px": [
+          [
+            18.0,
+            27.0,
+            56.0
+          ],
+          [
+            0.0,
+            18.0,
+            120.0
+          ]
+        ],
+        "shadow_width_p10_50_90_px": [
+          1.0,
+          6.0,
+          62.0
+        ],
+        "shadow_samples": 1525,
+        "shadow_by_jump_median_px": [
+          6.0,
+          5.0
+        ],
+        "effective_disparity_px_m": 10.161268176400478,
+        "rim_edge_roi": [
+          100,
+          99,
+          349,
+          420
+        ],
+        "edge_samples": 285,
+        "mixed_fraction": 1.0,
+        "transition_mean_px": 3.2280701754385963
+      },
+      "regions": {
+        "tape_rim": {
+          "rgb_roi": [
+            146,
+            296,
+            331,
+            332
+          ],
+          "p90": 162.0,
+          "all": {
+            "n": 6768,
+            "invalid": 0.0775709219858156
+          },
+          "bright": {
+            "n": 698,
+            "invalid": 0.03581661891117478
+          },
+          "other": {
+            "n": 6070,
+            "invalid": 0.08237232289950576
+          },
+          "over_220": {
+            "n": 13,
+            "invalid": 0.0
+          }
+        },
+        "walnut": {
+          "rgb_roi": [
+            126,
+            410,
+            421,
+            475
+          ],
+          "p90": 217.0,
+          "all": {
+            "n": 18326,
+            "invalid": 0.0
+          },
+          "bright": {
+            "n": 1837,
+            "invalid": 0.0
+          },
+          "other": {
+            "n": 16489,
+            "invalid": 0.0
+          },
+          "over_220": {
+            "n": 1591,
+            "invalid": 0.0
+          }
+        },
+        "matte": {
+          "rgb_roi": [
+            180,
+            253,
+            308,
+            292
+          ],
+          "p90": 173.0,
+          "all": {
+            "n": 5164,
+            "invalid": 0.01646010844306739
+          },
+          "bright": {
+            "n": 587,
+            "invalid": 0.0
+          },
+          "other": {
+            "n": 4577,
+            "invalid": 0.01857111645182434
+          },
+          "over_220": {
+            "n": 0,
+            "invalid": null
+          }
+        }
+      },
+      "rgb": {
+        "mean": 123.12344401041666,
+        "contrast_sd": 63.3558236200611,
+        "channel_means": [
+          128.11894856770834,
+          122.66376953125,
+          112.855888671875
+        ],
+        "rgb_over_green": [
+          1.044472618584158,
+          1.0,
+          0.920042561085029
+        ],
+        "hf_sigma_dn": 0.7413008809089661
+      },
+      "range_m_rms_mm_patch_count": [
+        [
+          0.09118359375,
+          0.30530664012078806,
+          46
+        ],
+        [
+          0.5554921875,
+          1.7534193274311796,
+          168
+        ],
+        [
+          0.639171875,
+          2.237794780525687,
+          83
+        ],
+        [
+          0.877109375,
+          4.933357271295799,
+          5
+        ],
+        [
+          1.09696484375,
+          5.577571983281078,
+          7
+        ]
+      ],
+      "sigma0_mm": 0.18622996022735172,
+      "k_mm_per_m2": 5.455298903768113,
+      "min_depth_m": 0.07
+    }
+  }
+}

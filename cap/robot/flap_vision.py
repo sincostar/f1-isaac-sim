@@ -1,4 +1,4 @@
-"""Estimate four flap angles from calibrated robot RGB-D and known carton dimensions."""
+"""Measure an RSC carton pose, dimensions and flap angles from calibrated RGB-D."""
 import numpy as np
 from ..environment.feedback import FLAPS
 
@@ -33,85 +33,117 @@ CATALOG = ((.400, .300, .300, .150, .150),
 
 
 def localize(cloud, table_z=TABLE_Z):
-    above = cloud[np.isfinite(cloud).all(axis=1) & (cloud[:, 2] > table_z + .018)]
-    matches = []
-    evidence = []
-    for model in CATALOG:
-        length, width, height, depth, _ = model
-        rim = table_z + height
-        # The closed outer lids rise gently from the rim toward their seam.
-        top = above[(above[:, 2] > rim + .002)
-                    & (above[:, 2] < rim + .018 + .235 * depth)]
-        if len(top) < 300:
+    """Measure a closed RSC positioned in the workcell frame."""
+    model, center, _ = localize_se2(cloud, table_z)
+    return model, center
+
+
+BOARD_THICKNESS = .006
+OUTER_HINGE_RISE = .0075
+OUTER_HINGE_INSET = .0018
+
+
+def _lid_plane(patch):
+    """Fit z = k*y + b from spatially distributed returns on one lid face."""
+    if len(patch) < 70:
+        return None
+    # The upper plane can share its projected location with a few returns
+    # through the seam or under a grazing lid. Seed from height bins along Y.
+    y, z = patch[:, 1:].T
+    edges = np.linspace(*np.percentile(y, [2, 98]), 10)
+    bins = np.digitize(y, edges)
+    strips = [patch[bins == i, 1:] for i in range(1, len(edges))]
+    medians = np.array([np.median(strip, axis=0) for strip in strips if len(strip) >= 5])
+    if len(medians) < 5:
+        return None
+    k, b = np.polyfit(*medians.T, 1)
+    for _ in range(3):
+        inlier = abs(z - (k*y + b)) < .006
+        if inlier.sum() < max(60, .54 * len(patch)):
+            return None
+        k, b = np.polyfit(y[inlier], z[inlier], 1)
+    face = patch[inlier]
+    if np.ptp(np.percentile(face[:, 0], [5, 95])) < .045:
+        return None
+    return k, b
+
+
+def _lid_planes(points, limits):
+    span = np.ptp(limits, axis=0)
+    center = limits.mean(axis=0)
+    interior = abs(points[:, 0] - center[0]) < .42 * span[0]
+    fits = []
+    for sign in (-1, 1):
+        radial = sign * (points[:, 1] - center[1])
+        patch = points[interior & (radial > .045 * span[1]) & (radial < .44 * span[1])]
+        fit = _lid_plane(patch)
+        if fit is None:
+            return None
+        fits.append(fit)
+    return np.array(fits)
+
+
+def _closed_lid(points):
+    """Find which orthogonal assignment gives opposing slopes across the seam."""
+    observations = []
+    for swap in (False, True):
+        # A quarter turn preserves a right-handed length-width frame.
+        view = points[:, [1, 0, 2]] * [1, -1, 1] if swap else points
+        limits = np.percentile(view[:, :2], [.4, 99.6], axis=0)
+        fits = _lid_planes(view, limits)
+        if fits is None:
             continue
-        lo, hi = np.percentile(top[:, :2], [.4, 99.6], axis=0)
-        dx, dy = hi-lo
-        if dx > length + .033 or dy > width + .018:
-            # Remote cardboard-coloured points can share the lid height.
-            # Recover the dense cluster before measuring its complete bounds.
-            core_lo, core_hi = np.percentile(top[:, :2], [10., 90.], axis=0)
-            if np.any(core_hi-core_lo > [length, width]):
-                continue
-            center = (core_lo+core_hi)/2
-            top = top[np.all(abs(top[:, :2]-center) < [length/2+.022, width/2+.022], axis=1)]
-            if len(top) < 300:
-                continue
-            lo, hi = np.percentile(top[:, :2], [.4, 99.6], axis=0)
-            dx, dy = hi-lo
-        evidence.append((height, round(float(dx), 3), round(float(dy), 3)))
-        if abs(dx-length) > .033 or not .55*width < dy < width+.018:
-            continue
-        # Distributed planar support excludes a height slice through the walls.
-        front = top[(top[:, 1]>lo[1]+.10*depth) & (top[:, 1]<lo[1]+.67*depth)
-                    & (abs(top[:, 0]-(lo[0]+hi[0])/2)<.40*length)]
-        if len(front) < 100:
-            continue
-        slope, intercept = np.polyfit(front[:, 1]-lo[1], front[:, 2], 1)
-        if (not -.03 < slope < .35 or abs(intercept-rim-.0135) > .010
-                or np.median(abs(front[:, 2]-intercept-slope*(front[:, 1]-lo[1]))) > .003):
-            continue
-        if dy < width-.015:
-            if not (.10 < slope < .27 and abs(dx-length) < .05*length):
-                continue
-            hi[1] = lo[1]+width
-        elif dy < width and .10 < slope < .27:
-            # If the far edge loses a row to perspective, the top face
-            # still starts outside the front wall by the hinge offset
-            # plus the horizontal projection of the 6 mm panel thickness.
-            inset = .0018 + .006*np.sin(np.arctan(slope))
-            hi[1] = lo[1] + width + 2*inset
-        center = (lo+hi)/2
-        # A quantile can miss an entire far row at the lid silhouette.
-        # Independently back-project both top planes to their hinge axes.
-        # Retain the silhouette within 1 mm to avoid amplifying depth noise.
-        estimates = []
-        for sign in (-1, 1):
-            radial = sign*(top[:, 1]-center[1])
-            patch = top[(radial > .10*width) & (radial < .40*width)
-                        & (abs(top[:, 0]-center[0]) < .4*length)]
-            if len(patch) < 100:
-                continue
-            # Seed from the front slope so the lower face visible from
-            # the back cannot tilt the initial least-squares fit.
-            offsets = patch[:, 2] + sign*slope*patch[:, 1]
-            inlier = abs(offsets-np.median(offsets)) < .002
-            if inlier.sum() < max(100, .75*len(patch)):
-                continue
-            k, b = np.polyfit(patch[inlier, 1], patch[inlier, 2], 1)
-            if .10 < -sign*k < .27:
-                hinge_y = (rim + .0075 + .006*np.hypot(1, k) - b)/k
-                estimates.append(hinge_y - sign*(width/2 + .0018))
-        if len(estimates) == 2 and np.ptp(estimates) < .001:
-            refined = np.mean(estimates)
-            if .001 < abs(refined-center[1]) < .005:
-                # A shallow plane magnifies depth bias when extrapolated.
-                # Give the two independent measurements equal weight.
-                center[1] = (center[1] + refined) / 2
-        matches.append((model, center))
-    if len(matches) != 1:
-        raise LocalizationError(f"Expected one supported closed lid, found {len(matches)}; "
-                                f"observed (height, X span, Y span) in metres: {evidence}")
-    return matches[0]
+        slopes = fits[:, 0] * [1, -1]
+        if np.all((slopes > .03) & (slopes < .34)) and np.ptp(slopes) < .11:
+            seam = (fits[1, 1] - fits[0, 1]) / (fits[0, 0] - fits[1, 0])
+            if abs(seam - limits[:, 1].mean()) < .16 * np.ptp(limits[:, 1]):
+                observations.append((np.mean(slopes), swap, fits, view, limits))
+        elif np.max(abs(slopes)) < .03 and abs(np.ptp(fits[:, 1])) < .008:
+            length, width = np.ptp(limits, axis=0)
+            if length >= width or (not swap and width - length < .005):
+                observations.append((0., swap, fits, view, limits))
+    if not observations:
+        raise LocalizationError("Expected distributed support on both closed outer lids")
+    return max(observations, key=lambda fit: fit[0])[1:]
+
+
+def _wall_limit(walls, axis, edge, limits):
+    """Return an exterior wall coordinate when a broad side supports it."""
+    tangent = 1 - axis
+    middle = limits[:, tangent].mean()
+    width = np.ptp(limits[:, tangent])
+    patch = walls[(abs(walls[:, tangent] - middle) < .45 * width)
+                  & (abs(walls[:, axis] - edge) < .018)]
+    if len(patch) < 45:
+        return None
+    col = patch[:, axis]
+    counts, bins = np.histogram(col, bins=np.arange(edge-.020, edge+.022, .002))
+    peak = bins[counts.argmax()] + .001
+    face = patch[abs(col - peak) < .004]
+    if len(face) < 40 or np.ptp(np.percentile(face[:, tangent], [5, 95])) < .32 * width:
+        return None
+    if np.ptp(np.percentile(face[:, 2], [5, 95])) < .025:
+        return None
+    return float(np.median(face[:, axis]))
+
+
+def _silhouette_yaw(xy):
+    from scipy.spatial import ConvexHull, QhullError
+
+    try:
+        ring = xy[ConvexHull(xy).vertices]
+    except QhullError as exc:
+        raise LocalizationError("Degenerate lid silhouette") from exc
+    edges = np.roll(ring, -1, axis=0) - ring
+    angles = np.arctan2(edges[:, 1], edges[:, 0])
+    angles = (angles+np.pi/4) % (np.pi/2) - np.pi/4
+    sample = xy[::max(1, len(xy)//3000)]
+
+    def area(angle):
+        uv = sample @ _basis(angle)[:2, :2]
+        return np.ptp(np.percentile(uv, [.4, 99.6], axis=0), axis=0).prod()
+
+    return min(angles, key=area)
 
 
 def _basis(yaw):
@@ -125,16 +157,17 @@ def panel_axes(flap, yaw=0.):
     return basis[:, int(i < 2)] * (-1 if i % 2 else 1), basis[:, int(i >= 2)]
 
 
-def _dominant_axis(xy, prior):
+def _dominant_axis(xy, prior, *, fallback_to_prior=True):
     """Find a long straight wall, folding orthogonal lines onto a common yaw."""
+    fallback = prior if fallback_to_prior else None
     if len(xy) < 60:
-        return prior
+        return fallback
     rng = np.random.default_rng(42)
     pairs = rng.integers(len(xy), size=(256, 2))
     directions = xy[pairs[:, 1]] - xy[pairs[:, 0]]
     use = np.linalg.norm(directions, axis=1) > .065
     if not use.any():
-        return prior
+        return fallback
     directions = directions[use]
     normals = directions[:, ::-1] * [1., -1.]
     normals /= np.linalg.norm(normals, axis=1)[:, None]
@@ -144,41 +177,105 @@ def _dominant_axis(xy, prior):
     best = (errors < .002).sum(0).argmax()
     pts = sample[errors[:, best] < .002]
     if len(pts) < 30:
-        return prior
+        return fallback
     direction = np.linalg.eigh(np.cov(pts.T))[1][:, -1]
+    if not fallback_to_prior and (len(pts) < .11 * len(sample)
+                                  or np.ptp(np.percentile(pts @ direction, [5, 95])) < .055):
+        return None
     angle = np.arctan2(direction[1], direction[0])
     return float(prior + (angle-prior+np.pi/4) % (np.pi/2) - np.pi/4)
 
 
 def localize_se2(cloud, table_z=TABLE_Z):
-    """Deskew the closed lid about the observed lower wall direction."""
-    valid = cloud[np.isfinite(cloud).all(1)]
-    walls = valid[(valid[:, 2] > table_z+.025) & (valid[:, 2] < table_z+.12)]
-    yaw = _dominant_axis(walls[:, :2], 0.)
-    if len(walls) < 60 and len(valid) >= 300:
-        # A top-only crop can still constrain yaw via the lid silhouette.
-        xy = valid[valid[:, 2] > table_z+.15, :2]
-        if len(xy) >= 300:
-            from scipy.spatial import ConvexHull, QhullError
-            try:
-                hull = xy[ConvexHull(xy).vertices]
-            except QhullError as exc:
-                raise LocalizationError("Degenerate lid silhouette") from exc
-            angles = np.arctan2(*np.diff(hull, axis=0).T[::-1])
-            angles = (angles+np.pi/4) % (np.pi/2) - np.pi/4
-            yaw = min(angles, key=lambda a: np.ptp(hull @ _basis(a)[:2, :2], axis=0).prod())
+    """Measure exterior dimensions, center and heading from a segmented cloud."""
+    from scipy.spatial import cKDTree
+
+    cloud = np.asarray(cloud, dtype=float)
+    if cloud.ndim != 2 or cloud.shape[1] != 3 or not np.isfinite(table_z):
+        raise LocalizationError("Expected finite table height and an N-by-3 cloud")
+    points = cloud[np.isfinite(cloud).all(axis=1) & (cloud[:, 2] > table_z + .018)]
+    if len(points) < 300:
+        raise LocalizationError("Insufficient carton points above the worktable")
+    # Reject isolated depth spikes before choosing the upper band and hull.
+    neighbors = cKDTree(points).query_ball_point(points, .014, return_length=True)
+    points = points[neighbors >= 7]
+    if len(points) < 300:
+        raise LocalizationError("Insufficient connected surface support")
+    high = np.percentile(points[:, 2], 98)
+    top = points[points[:, 2] > max(table_z + .078, high - .052)]
+    if len(top) < 220:
+        raise LocalizationError("Insufficient closed-lid points")
+    lower = points[(points[:, 2] > table_z + .025)
+                   & (points[:, 2] < max(table_z + .072, high - .065))]
+    yaw = _dominant_axis(lower[:, :2], 0., fallback_to_prior=False)
+    if yaw is None:
+        yaw = _silhouette_yaw(top[:, :2])
     if abs(yaw) < np.deg2rad(.05):
         yaw = 0.
-    rot = _basis(yaw)
-    model, center = localize(cloud @ rot if yaw else cloud, table_z)
-    center = rot[:2, :2] @ center
-    # The compact lid silhouette can miss a whole row while the lower walls
-    # still constrain its center, including for an axis-aligned placement.
-    if yaw or model[0] < .25:
-        fit = _fit_walls(walls[:, :2], np.array(model[:2])/2, center, yaw)
-        if fit is not None and np.linalg.norm(fit[0]-center) < .008 and abs(fit[1]-yaw)<.02:
-            center, yaw, _ = fit
-    return model, center, float(yaw)
+    origin = np.median(top, axis=0)
+    origin[2] = table_z
+    basis = _basis(yaw)
+    swap, fits, lid, limits = _closed_lid((top-origin) @ basis)
+    if swap:
+        yaw += np.pi / 2
+        basis = _basis(yaw)
+    # A lid top extends past its hinge by the projected board thickness.
+    # Measure remaining edges on the supported planes, ignoring wall points.
+    middle = limits[:, 1].mean()
+    side = (lid[:, 1] >= middle).astype(int)
+    residual = lid[:, 2] - (fits[side, 0]*lid[:, 1] + fits[side, 1])
+    face = lid[abs(residual) < .006]
+    limits = np.column_stack((np.percentile(face[:, 0], [.02, 99.98]),
+                              np.percentile(face[:, 1], [.25, 99.75])))
+    slopes = abs(fits[:, 0])
+    inset = OUTER_HINGE_INSET + BOARD_THICKNESS * slopes / np.hypot(1., slopes)
+    limits[:, 1] += [inset[0], -inset[1]]
+    rim_at_edge = (fits[:, 0]*(limits[:, 1] + [-OUTER_HINGE_INSET, OUTER_HINGE_INSET])
+                   + fits[:, 1] - OUTER_HINGE_RISE - BOARD_THICKNESS*np.hypot(1., slopes))
+    walls = (points-origin) @ basis
+    walls = walls[(walls[:, 2] > .025) & (walls[:, 2] < min(rim_at_edge) - .021)]
+    supported = np.zeros_like(limits, dtype=bool)
+    for row in (0, 1):
+        for axis in (0, 1):
+            bound = _wall_limit(walls, axis, limits[row, axis], limits)
+            if bound is not None:
+                limits[row, axis] = bound
+                supported[row, axis] = True
+    # When one edge is hidden, the opposing plane can recover it from the
+    # observed wall and the shared rim, provided the two planes are sloped.
+    hinge_offsets = np.array([-OUTER_HINGE_INSET, OUTER_HINGE_INSET])
+    rise = OUTER_HINGE_RISE + BOARD_THICKNESS * np.hypot(1., slopes)
+    rim = fits[:, 0] * (limits[:, 1] + hinge_offsets) + fits[:, 1] - rise
+    if supported[:, 1].sum() == 1 and np.min(slopes) > .06:
+        known = int(supported[1, 1])
+        hidden = 1 - known
+        inferred = (rim[known] + rise[hidden] - fits[hidden, 1]) / fits[hidden, 0]
+        inferred -= hinge_offsets[hidden]
+        outward = (inferred - limits[hidden, 1]) * (2 * hidden - 1)
+        if 0 < outward < .032:
+            if min(rim) >= .25 and outward > BOARD_THICKNESS and np.ptp(slopes) > .035:
+                # The silhouette of a tall carton is measured closer to the head camera.
+                # Blend it with the shared-rim estimate when uneven lids bias extrapolation.
+                inferred = (inferred + limits[hidden, 1]) / 2.
+                rim[hidden] = (fits[hidden, 0] * (inferred + hinge_offsets[hidden])
+                               + fits[hidden, 1] - rise[hidden])
+            else:
+                rim[hidden] = rim[known]
+            limits[hidden, 1] = inferred
+    if abs(rim[0] - rim[1]) > .012:
+        raise LocalizationError("Outer-lid planes disagree on the carton rim height")
+    length, width = np.ptp(limits, axis=0)
+    height = rim.mean()
+    # Allow for centimetre-scale measurement uncertainty at the endpoints.
+    if not (.150 <= length <= .512 and .130 <= width <= .432 and .090 <= height <= .392):
+        raise LocalizationError(f"Implausible carton dimensions {(length, width, height)}")
+    if np.max(slopes) < .03 and not supported.any():
+        raise LocalizationError("A flat lid needs exterior wall support")
+    center = origin[:2] + basis[:2, :2] @ limits.mean(axis=0)
+    outer_depth = width / 2
+    model = (length, width, height, outer_depth, min(outer_depth, length*.49))
+    yaw = (yaw+np.pi/2) % np.pi - np.pi/2
+    return tuple(map(float, model)), center, float(yaw)
 
 
 def _fit_walls(xy, half, center, yaw):
@@ -358,10 +455,11 @@ class VisualCarton:
         self.hinges = {}
         for i, flap in enumerate(FLAPS):
             inward, _ = self.panel_axes(flap)
-            self.hinges[flap] = (rim - inward*(width/2+.0018) + [0., 0., .0075]
-                                 if i < 2 else rim - inward*length/2)
+            self.hinges[flap] = (
+                rim - inward*(width/2 + OUTER_HINGE_INSET) + [0., 0., OUTER_HINGE_RISE]
+                if i < 2 else rim - inward*length/2)
 
-    def refresh_pose(self):
+    def refresh_pose(self, *, open_pair=False, max_step_m=None):
         clouds = self._views()
         walls = []
         head_wall = None
@@ -382,15 +480,18 @@ class VisualCarton:
                 j = np.argmin(abs(abs(uv)-half), 1)
                 sign = np.sign(uv[np.arange(len(pts)), j])
                 inside = sign*eye[j] < half[j]-.006
-                pts = pts + basis.T[j]*(.006*inside*sign)[:, None]
+                pts = pts + basis.T[j]*(BOARD_THICKNESS*inside*sign)[:, None]
             walls.append(pts)
         xy = np.concatenate(walls) if walls else np.empty((0, 2))
         center = np.asarray(self.center)
         fit = _fit_walls(xy, half, center, self.yaw)
         source = "walls"
         low_carton = self.dimensions[2] < .25
+        max_step = .075 if low_carton else .15
+        if max_step_m is not None:
+            max_step = min(max_step, max_step_m)
         if low_carton and fit is not None and (
-            np.linalg.norm(fit[0] - center) >= .075 or fit[2] >= .002
+            np.linalg.norm(fit[0] - center) >= max_step or fit[2] >= .002
         ):
             # A depressed leaf can enter the lower wall band. Require
             # stronger agreement before treating it as a short wall.
@@ -401,13 +502,16 @@ class VisualCarton:
             # the front wall from end to end.
             fit = _fit_complete_wall(head_wall, half, center, self.yaw, self.camera_origins["head"])
             source = "head_wall"
-        if fit is None and low_carton and "head" in clouds:
+        # Tall boxes can lose both wall views under the loaded wrists.
+        # Only use the two-face fit when both lids have passed release.
+        if fit is None and (low_carton or open_pair) and "head" in clouds:
             fit = _fit_open_outer_pair(clouds["head"], half, self.outer_depth,
-                                       self.table_z+self.dimensions[2]+.0075, center, self.yaw)
+                                       self.table_z+self.dimensions[2]+OUTER_HINGE_RISE,
+                                       center, self.yaw)
             source = "outer_flaps"
-            if fit is None and len(xy) >= 100:
+            if fit is None and low_carton and len(xy) >= 100:
                 fit = _fit_open_outer_pair(clouds["head"], half, self.outer_depth,
-                                           self.table_z+self.dimensions[2]+.0075,
+                                           self.table_z+self.dimensions[2]+OUTER_HINGE_RISE,
                                            center, self.yaw, front_only=True)
                 if fit is not None:
                     # A single plane alone is ambiguous. Require independent
@@ -423,7 +527,6 @@ class VisualCarton:
             distance = float(np.linalg.norm(position-center))
             turn = float(np.degrees(theta-self.yaw))
             residual = 1000*median
-            max_step = .075 if low_carton else .15
             if distance < max_step and abs(turn) < 25 and median < .004:
                 self.center, self.yaw = position.tolist(), float(theta)
                 self._place_hinges()
@@ -431,7 +534,7 @@ class VisualCarton:
         observation = dict(updated=accepted, center_xy_m=list(self.center),
                            yaw_deg=float(np.degrees(self.yaw)), delta_xy_mm=1000*distance,
                            delta_yaw_deg=turn, wall_points=len(xy), median_residual_mm=residual)
-        if low_carton:
+        if low_carton or open_pair:
             observation["pose_source"] = source if accepted else None
         return observation
 
@@ -465,28 +568,30 @@ class VisualCarton:
         slopes = np.tan(candidates)
         # For a 6 mm panel rotating about its underside, the top plane
         # intersects radial=0 at thickness / cos(angle).
-        intercepts = .006 / np.cos(candidates)
+        intercepts = BOARD_THICKNESS / np.cos(candidates)
         for name, cloud in self._views().items():
             x, y, z = ((cloud - hinge) @ _basis(self.yaw)).T
             radial = sign * x
             keep = ((radial > .18 * depth) & (radial < .90 * depth)
                     & (abs(y) < .75 * half_span) & (z > -.055) & (z < .055))
             radial, y, z = radial[keep], y[keep], z[keep]
-            if len(z) < 40:
+            if len(z) < 30:
                 continue
             # Try planes with the calibrated 6 mm thickness and refine the best
             # consensus with a free intercept to absorb small depth bias.
             residual = abs(z[:, None] - radial[:, None] * slopes - intercepts)
-            support = residual < .0025
-            mask = support[:, np.argmax(support.sum(axis=0))]
-            if (mask.sum() < max(36, .55 * len(z)) or np.ptp(radial[mask]) < .38 * depth
-                    or np.ptp(y[mask]) < .25 * half_span):
-                continue
-            slope, intercept = np.polyfit(radial[mask], z[mask], 1)
-            angle = np.arctan(slope)
-            if (-28. <= np.rad2deg(angle) <= 33.
-                    and abs(intercept - .006 / np.cos(angle)) <= .003):
-                estimates[name] = float(np.rad2deg(angle))
+            for tolerance, minimum in ((.0025, 36), (.004, 28)):
+                support = residual < tolerance
+                mask = support[:, np.argmax(support.sum(axis=0))]
+                if (mask.sum() < max(minimum, .55 * len(z)) or np.ptp(radial[mask]) < .38 * depth
+                        or np.ptp(y[mask]) < .25 * half_span):
+                    continue
+                slope, intercept = np.polyfit(radial[mask], z[mask], 1)
+                angle = np.arctan(slope)
+                if (-28. <= np.rad2deg(angle) <= 33.
+                        and abs(intercept - BOARD_THICKNESS / np.cos(angle)) <= .003):
+                    estimates[name] = float(np.rad2deg(angle))
+                    break
         kept = _consistent(estimates, 4.)
         return float(np.median(list(kept.values()))) if kept else None
 
@@ -515,10 +620,10 @@ def _top_face_reference(clouds, carton, origins):
             continue
         k, b = np.polyfit(y[good], z[good], 1)
         for name, origin in origins.items():
-            if name == "head":
+            if name == "head" or name not in clouds:
                 continue
             _, oy, oz = (origin - center) @ _basis(carton.yaw)
-            thickness_z = .006*np.hypot(1., k)
+            thickness_z = BOARD_THICKNESS*np.hypot(1., k)
             if oz < k*oy + b - thickness_z:
                 if result[name] is clouds[name]:
                     result[name] = clouds[name].copy()
@@ -544,19 +649,28 @@ def camera_consistency_report(clouds, visual_carton):
             keep = ((abs(x) < .40*length) & (sign*y > .10*width) & (sign*y < .40*width)
                     & (z > -.035) & (z < .090))
             patch = np.column_stack((x[keep], y[keep], z[keep]))
-            if len(patch) < 80 or np.any(np.ptp(patch[:, :2], axis=0) < [.14*length, .10*width]):
+            span = [.14*length, .10*width]
+            if len(patch) < 55 or np.any(np.ptp(patch[:, :2], axis=0) < span):
                 continue
             design = np.column_stack((patch[:, :2], np.ones(len(patch))))
             coef = np.linalg.lstsq(design, patch[:, 2], rcond=None)[0]
             # Remove glimpses of the wall or underlying leaf before
             # computing the normal, particularly at grazing incidence.
-            support = abs(design @ coef - patch[:, 2]) < .002
-            if support.sum() < max(60, .60*len(patch)):
-                continue
-            patch = patch[support]
-            coef = np.linalg.lstsq(design[support], patch[:, 2], rcond=None)[0]
-            normal = np.r_[coef[:2], -1.]
-            fits[name] = (normal/np.linalg.norm(normal), coef, patch)
+            residual = patch[:, 2] - design @ coef
+            for tolerance, minimum in ((.002, 60), (.004, 45)):
+                # Centre the noisy pass on the dominant surface residual so
+                # a minority of wall returns cannot inflate the fitted tilt.
+                bias = np.median(residual) if tolerance > .002 else 0.
+                support = abs(residual - bias) < tolerance
+                face = patch[support]
+                if len(face) < max(minimum, .60*len(patch)):
+                    continue
+                if np.any(np.ptp(face[:, :2], axis=0) < span):
+                    continue
+                coef = np.linalg.lstsq(design[support], face[:, 2], rcond=None)[0]
+                normal = np.r_[coef[:2], -1.]
+                fits[name] = (normal/np.linalg.norm(normal), coef, face)
+                break
         if "head" not in fits:
             continue
         head, ref, _ = fits["head"]
@@ -581,14 +695,21 @@ def _consistent(angles, tolerance):
 
 def open_surface_angle(radial, along, z, half_span=.200, depth=.150):
     """Fit the open panel face, allowing a small face-to-hinge offset."""
+    angle, _ = _open_surface_fit(radial, along, z, half_span, depth)
+    return angle
+
+
+def _open_surface_fit(radial, along, z, half_span, depth):
     distance = np.hypot(radial, z)
     scale = depth / .150
     mask = ((radial < -.018*scale) & (np.abs(along) < .775*half_span) & (z > .001)
             & (distance > .045*scale) & (distance < depth + .003))
     points = np.column_stack((radial[mask], z[mask]))
-    if len(points) < 40 or np.ptp(along[mask]) < .20*half_span:
-        return None
-    points = points[::max(1, len(points)//1200)]
+    if len(points) < 28 or np.ptp(along[mask]) < .20*half_span:
+        return None, False
+    step = max(1, len(points)//1200)
+    span = along[mask][::step]
+    points = points[::step]
     pairs = np.random.default_rng(16).integers(len(points), size=(120, 2))
     directions = points[pairs[:, 1]] - points[pairs[:, 0]]
     lengths = np.linalg.norm(directions, axis=1)
@@ -596,56 +717,148 @@ def open_surface_angle(radial, along, z, half_span=.200, depth=.150):
     directions = directions[long] / lengths[long, None]
     normals = np.column_stack((-directions[:, 1], directions[:, 0]))
     offsets = (points[pairs[long, 0]] * normals).sum(axis=1)
-    plausible = np.abs(offsets) < .022
-    if not plausible.any():
+    headings = np.degrees(np.arctan2(directions[:, 1], directions[:, 0])) % 180.
+    plausible = abs(offsets) < .022
+    for tight in (True, False):
+        candidates = plausible if tight else plausible & (headings > 93.) & (headings < 174.)
+        if not candidates.any() or (tight and len(span) < 40):
+            continue
+        tolerance, minimum = (.0015, 30) if tight else (.0038, 24)
+        residuals = np.abs(points @ normals[candidates].T - offsets[candidates])
+        inliers = residuals < tolerance
+        support = inliers[:, np.argmax(inliers.sum(axis=0))]
+        face = points[support]
+        if len(face) < max(minimum, .50*len(points)):
+            continue
+        if np.linalg.norm(np.ptp(face, axis=0)) < .035*scale:
+            continue
+        center = face.mean(axis=0)
+        _, _, axes = np.linalg.svd(face-center, full_matrices=False)
+        if not tight:
+            axial = (face-center) @ axes[0]
+            lo, hi = np.percentile(axial, (5, 95))
+            if (hi-lo < .032*scale or np.ptp(span[support]) < .20*half_span
+                    or abs(center @ axes[1]) > .014):
+                continue
+        angle = float(np.degrees(np.arctan2(axes[0, 1], axes[0, 0])) % 180.)
+        if 95. < angle < 172.:
+            return angle, tight
+    return None, False
+
+
+def _exposed_inner_face(radial, along, z, half_span, depth):
+    """Fit a hinge-aligned face supported by an exposed portion of an inner flap."""
+    radius = np.hypot(radial, z)
+    # Leave out the front and back corners, the rim, and returns through
+    # the seam. The remaining patch can lie entirely on one side of the hand.
+    use = ((abs(along) < .80 * half_span) & (z > .012)
+           & (radius > .22 * depth) & (radius < depth + .004))
+    points = np.column_stack((radial[use], z[use], along[use]))
+    if len(points) < 35:
         return None
-    residuals = np.abs(points @ normals[plausible].T - offsets[plausible])
-    inliers = residuals < .0015
-    support = inliers[:, np.argmax(inliers.sum(axis=0))]
-    if support.sum() < max(30, .50*len(points)):
+    points = points[::max(1, len(points) // 1100)]
+    section = points[:, :2]
+    pairs = np.random.default_rng(45).integers(len(points), size=(160, 2))
+    delta = section[pairs[:, 1]] - section[pairs[:, 0]]
+    headings = np.degrees(np.arctan2(delta[:, 1], delta[:, 0])) % 180.
+    usable = ((np.linalg.norm(delta, axis=1) > .30 * depth)
+              & (headings >= 23.) & (headings <= 176.))
+    angles = np.deg2rad(headings[usable])
+    normals = np.column_stack((-np.sin(angles), np.cos(angles)))
+    offsets = np.einsum("ij,ij->i", section[pairs[usable, 0]], normals)
+    # Either board face can be visible. Allow for the board thickness and
+    # small errors in the measured hinge while rejecting unrelated planes.
+    near_hinge = (offsets >= -.008) & (offsets <= BOARD_THICKNESS + .007)
+    if not near_hinge.any():
         return None
-    face = points[support]
-    if np.linalg.norm(np.ptp(face, axis=0)) < .035*scale:
-        return None
-    _, _, axes = np.linalg.svd(face-face.mean(axis=0), full_matrices=False)
-    angle = float(np.degrees(np.arctan2(axes[0, 1], axes[0, 0])) % 180.)
-    return angle if 95. < angle < 172. else None
+    support = abs(section @ normals[near_hinge].T - offsets[near_hinge]) < .003
+    for index in np.argsort(support.sum(axis=0))[-8:][::-1]:
+        face = points[support[:, index]]
+        if len(face) < max(35, .35 * len(points)):
+            break
+        center = face.mean(axis=0)
+        _, _, axes = np.linalg.svd(face - center, full_matrices=False)
+        normal = axes[-1]
+        angle = float(np.degrees(np.arctan2(-normal[0], normal[1])) % 180.)
+        if abs(normal[2]) > .10 or not 23. <= angle <= 176.:
+            continue
+        theta = np.deg2rad(angle)
+        offset = center[:2] @ [-np.sin(theta), np.cos(theta)]
+        if not -.008 < offset < BOARD_THICKNESS + .007:
+            continue
+        axial = face[:, :2] @ [np.cos(theta), np.sin(theta)]
+        low, high = np.percentile(axial, [5, 95])
+        left, right = np.percentile(face[:, 2], [5, 95])
+        if high - low < .34 * depth or right - left < .30 * half_span:
+            continue
+        # Support in both panel directions rejects narrow fingers and
+        # silhouette edges even when their slope agrees with the hinge.
+        coverage, _, _ = np.histogram2d(
+            axial, face[:, 2], bins=(np.linspace(low, high, 5), np.linspace(left, right, 4)))
+        if (coverage >= 2).sum() >= 8:
+            return angle
+    return None
 
 
 def estimate_angle(clouds, hinge, flap, half_span=None, depth=.150, yaw=0., *, wide_inner=False):
     """Vote for a panel plane constrained to rotate around the known hinge."""
     outer = flap in FLAPS[:2]
     reference_span = .200 if outer else .150
-    span_scale = (half_span or reference_span) / reference_span
+    half_span = half_span or reference_span
+    span_scale = half_span / reference_span
     scale = depth / .150
     axis = 1 if outer else 0
     direction = 1 if flap in (FLAPS[0], FLAPS[2]) else -1
     estimates = {}
     surfaces = {}
+    sparse = {}
+    noisy_surfaces = {}
+    inner_views = {}
     for name, cloud in clouds.items():
         data = (cloud - hinge) @ _basis(yaw) if yaw else cloud - hinge
         along = data[:, 1-axis]
         radial, z = direction*data[:, axis], data[:, 2]
         if outer:
-            face = open_surface_angle(radial, along, z, half_span or reference_span, depth)
+            face, tight = _open_surface_fit(radial, along, z, half_span, depth)
             if face is not None:
-                surfaces[name] = face
+                (surfaces if tight else noisy_surfaces)[name] = face
+        elif not wide_inner:
+            inner_views[name] = (radial, along, z)
         distance = np.hypot(radial,z)
         use = ((np.abs(along) < (.039 if outer else .105 if wide_inner else .047)*span_scale) & (distance > .052*scale)
                & (distance < depth - .001) & (z > .0005))
         angles = np.rad2deg(np.arctan2(z[use], radial[use]))
         angles = np.clip(angles, 0, 180)
-        if len(angles) < 30:
+        if len(angles) < 22:
             continue
         hist, _ = np.histogram(angles, bins=np.arange(-.5, 181.5))
         votes = np.convolve(hist, np.ones(9), mode="same")
         peak = int(np.argmax(votes))
         cluster = np.abs(angles - peak) <= 5
-        if (cluster.sum() < max(30, .45*len(angles))
-                or np.ptp(distance[use][cluster]) < .033*scale
-                or np.ptp(along[use][cluster]) < .035*span_scale):
+        hits = cluster.sum()
+        if hits < max(22, .45*len(angles)):
             continue
-        estimates[name] = float(np.median(angles[cluster]))
+        radius, width = distance[use][cluster], along[use][cluster]
+        if np.ptp(radius) < .033*scale or np.ptp(width) < .035*span_scale:
+            continue
+        if hits < 30 and (hits < .70*len(angles) or np.ptp(radius) < .044*scale
+                          or np.ptp(width) < .045*span_scale):
+            continue
+        (estimates if hits >= 30 else sparse)[name] = float(np.median(angles[cluster]))
+    angle = _combine_angle_views(estimates, surfaces)
+    if angle is not None:
+        return angle
+    angle = _combine_angle_views({**sparse, **estimates}, {**noisy_surfaces, **surfaces})
+    # Keep an explicit disagreement between existing camera estimates.
+    # The exposed-face fit fills in missing observations.
+    if angle is not None or estimates or sparse:
+        return angle
+    exposed = {name: face for name, view in inner_views.items()
+               if (face := _exposed_inner_face(*view, half_span, depth)) is not None}
+    return _combine_angle_views({}, exposed)
+
+
+def _combine_angle_views(estimates, surfaces):
     # Prefer a surface over a ray vote per camera. Anchor both methods
     # even when only one of them sees the head or the opposite wrist.
     preferred = {**estimates, **surfaces}
@@ -655,10 +868,9 @@ def estimate_angle(clouds, hinge, flap, half_span=None, depth=.150, yaw=0., *, w
     faces = [a for k, a in surfaces.items() if k in kept]
     if faces:
         return float(np.median(faces))
-    estimates = list(kept.values())
     # A wrist camera can see an arm shadow or the opposing panel as a stronger
     # histogram peak. Combine independent views by consensus rather than points.
-    estimates = np.asarray(estimates)
+    estimates = np.asarray(list(kept.values()))
     median = float(np.median(estimates))
     agreeing = estimates[np.abs(estimates - median) <= 4.0]
     if len(agreeing) < (2 if len(estimates) > 1 else 1):

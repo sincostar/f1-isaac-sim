@@ -28,6 +28,8 @@
 /asset/f1/*
 !/asset/f1/f1.usd
 !/asset/f1/joint_mapping.json
+!/asset/f1/build_f1_cameras.py
+!/asset/f1/camera_rig_calibrated_real.json
 !/asset/f1/textures/
 /asset/g2/*
 !/asset/g2/g2.usd

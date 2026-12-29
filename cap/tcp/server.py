@@ -10,6 +10,7 @@ import numpy as np
 from pxr import Usd, UsdGeom, UsdPhysics, Gf
 from scipy.spatial.transform import Rotation as R
 from cap.environment.runtime import Workcell, DT
+from cap.environment.scene import tabletop_bounds
 from cap.robot.profiles import get_profile, ROOT
 from .display import Display
 from .motion import plan, trajectory, tcp, tcp_frame, pack, errors, guard, vector
@@ -111,10 +112,8 @@ class Console:
         self.frames = self.tcp_frames(self.selected, self.custom_offset)
         self.table = []
         if scene!='empty':
-            top = stage.GetPrimAtPath(profile.workcell_root+'/Workcell/Worktable/TableTop')
-            bounds = UsdGeom.BBoxCache(0,['default','render','proxy']).ComputeWorldBound(top).ComputeAlignedRange()
-            if not bounds.IsEmpty():
-                self.table = [(np.array(bounds.GetMidpoint()),np.eye(3),np.array(bounds.GetSize())/2)]
+            bounds = tabletop_bounds(stage, profile)
+            self.table = [(np.array(bounds.GetMidpoint()),np.eye(3),np.array(bounds.GetSize())/2)]
         self.display = Display(self.env,self.hub,self.args.camera_hz>0)
         self.goal,self.paths = {},{}
         self.clearance = None
