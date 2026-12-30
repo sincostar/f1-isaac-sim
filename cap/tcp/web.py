@@ -13,7 +13,8 @@ DATA = HERE.parents[1]/'runs/tcp'
 
 
 class Hub:
-    def __init__(self, port, monitor):
+    def __init__(self, port, monitor, host='127.0.0.1'):
+        self.host = host
         self.port = port
         self.monitor = monitor
         self.commands = queue.Queue(8)
@@ -36,7 +37,11 @@ class Hub:
             self.stop.set()
 
     async def socket(self, request):
-        if request.host not in (f'127.0.0.1:{self.port}',f'localhost:{self.port}') or request.headers.get('Origin') not in (None,'http://'+request.host):
+        if self.host.lower() in ('127.0.0.1', 'localhost', '::1') and request.host not in (
+            f'127.0.0.1:{self.port}', f'localhost:{self.port}'
+        ):
+            raise web.HTTPForbidden()
+        if request.headers.get('Origin') not in (None, 'http://'+request.host, 'https://'+request.host):
             raise web.HTTPForbidden()
         ws = web.WebSocketResponse(max_msg_size=8192,heartbeat=4)
         await ws.prepare(request)
@@ -99,11 +104,14 @@ class Hub:
             raise web.HTTPNotFound()
         return web.FileResponse(HERE/name,headers={'Cache-Control':'no-store'})
 
-    def run(self):
+    def application(self):
         app = web.Application()
         app.router.add_get('/ws',self.socket)
         app.router.add_static('/vendor',HERE/'vendor')
         app.router.add_get('/',self.file)
         app.router.add_get('/{name}',self.file)
-        web.run_app(app,host='127.0.0.1',port=self.port,handle_signals=False,
+        return app
+
+    def run(self):
+        web.run_app(self.application(),host=self.host,port=self.port,handle_signals=False,
                     access_log=None,loop=asyncio.new_event_loop())

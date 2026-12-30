@@ -28,6 +28,8 @@ button,.console-link{display:inline-flex;align-items:center;justify-content:cent
 button:not(:disabled),summary{cursor:pointer}button:hover:not(:disabled){border-color:var(--mint)}
 button:disabled{opacity:.48}button.danger{color:#ffc2af}
 .console-link{color:var(--mint);text-decoration:none;background:#1b2928}.console-link:hover{background:#243b35}
+.access{display:grid;justify-items:end;gap:4px}#logout{min-height:0;padding:2px 6px;background:none;border:none;color:var(--soft);font-size:12px}
+#logout:hover{color:var(--mint)}
 label.field{display:grid;gap:5px;min-width:0;color:var(--soft);font-size:12px}
 label.field select,label.field input[type=number]{width:100%;min-width:0;padding:6px 8px;background:#141d21;color:var(--text);font:inherit;font-size:14px;text-overflow:ellipsis}
 label.field input[readonly]{color:var(--soft);background:#202a2e}
@@ -90,7 +92,10 @@ input[type=checkbox]{accent-color:var(--mint);width:16px;height:16px;margin:0}
 <main>
 <header>
   <h1>F1 / G2 双臂开箱实验台</h1>
-  <a class="console-link" href="http://127.0.0.1:8012/" target="_blank" rel="noopener">TCP 实时控制 ↗</a>
+  <div class="access">
+    <a class="console-link" href="/tcp/" target="_blank" rel="noopener">TCP 实时控制 ↗</a>
+    <button id="logout" type="button" hidden>退出登录</button>
+  </div>
   <label class="field">试验纸箱 <select id="carton"><option value="f5_rebound">F5 分段回弹纸箱 (400×300×300)</option></select></label>
   <label class="field">运行记录 <select id="runs"><option value="">跟随最新运行</option></select></label>
   <button id="deleteRun" type="button" class="danger" disabled>删除当前回放</button>
@@ -197,6 +202,18 @@ input[type=checkbox]{accent-color:var(--mint);width:16px;height:16px;margin:0}
 <section class="panel wide"><div class="line"><h2>回合记录</h2><small id="policy"></small></div><div class="table"><table><thead><tr><th>回合</th><th>ΔX / ΔY (mm)</th><th>结果</th><th>达标</th><th>前外盖</th><th>后外盖</th><th>左内盖</th><th>右内盖</th><th>最小关节余量</th><th>试探 / 可达性</th></tr></thead><tbody id="history"></tbody></table></div></section></main>
 <script>
 const $=id=>document.getElementById(id), names={OuterFrontFlap:'前外盖',OuterBackFlap:'后外盖',InnerLeftFlap:'左内盖',InnerRightFlap:'右内盖'},keys=Object.keys(names),stages={verify:'验收保持',attempt:'试抬',settle:'撤手稳定',observe:'观察回弹',support:'恢复支撑',preflight:'运动预检',reachability:'可达性',retry:'重新切入',transfer:'换手保持前盖',above:'移至箱口上方',out:'向外撤离',inside:'切入箱口',hold:'保持外盖',raise:'抬手',align:'对位',lower:'下降',approach:'接近',insert:'切入',hook:'钩住盖边',lift:'抬起',sweep:'翻盖',clear:'撤回',reset:'复位',release:'松手',outer:'外盖',...names};
+async function request(path, options){
+  const response=await fetch(path,options);
+  if(response.status===401) location.replace('/login?next=/');
+  return response;
+}
+request('/api/auth/status').then(r=>r.json()).then(s=>{
+  $('logout').hidden=!(s.auth_enabled && s.authenticated);
+}).catch(()=>{});
+$('logout').onclick=async()=>{
+  const response=await request('/api/auth/logout',{method:'POST'});
+  if(response.ok) location.replace('/login?next=/');
+};
 function phase(s){return (s||'').split('.').map(v=>stages[v]||v).join(' / ')}
 const probeLabels={stable:'撤手后稳定',returning:'回弹',unknown:'状态未确认',not_open:'未达到试探开度',following:'试抬有跟随',unconfirmed:'试抬未确认',visible:'视觉已读',no_clear_route:'未找到满足净空的路径',passed:'相机路径通过',lifted:'重新抬起'};
 function diagnosis(s){
@@ -322,7 +339,7 @@ async function showDepth({base,observation}){
     const shape=observation?.[cam]?.shape;
     if(!shape){canvas.hidden=true;img.hidden=false;return}
     try{
-      const response=await fetch(base+cam+'-depth.npy',{signal});
+      const response=await request(base+cam+'-depth.npy',{signal});
       if(!response.ok)throw Error(response.status);
       const buffer=await response.arrayBuffer();
       if(epoch!==depthEpoch||!depthMode)return;
@@ -388,7 +405,7 @@ async function loadReview(run,episode){
   if(loadingIndex===key)return;
   loadingIndex=key;const epoch=++indexEpoch;stopPlayback();frames=[];clearImages('读取回放…');
   try{
-    const r=await fetch('/frames/'+key+'/index',{cache:'no-store'});
+    const r=await request('/frames/'+key+'/index',{cache:'no-store'});
     if(!r.ok)throw Error(r.status);const result=await r.json();
     if(epoch!==indexEpoch)return;
     frames=result;$('seek').max=Math.max(0,frames.length-1);$('seek').value=0;
@@ -577,7 +594,7 @@ function displayJob(next,follow=false){
 }
 
 async function post(path,data){
-  const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const response=await request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   if(response.status===204)return;
   const body=await response.json().catch(()=>({}));
   if(!response.ok)throw Error(body.error||`请求失败 (HTTP ${response.status})`);
@@ -588,7 +605,7 @@ async function pollJob(){
   jobPolling=true;
   const revision=jobRevision;
   try{
-    const response=await fetch('/api/run/status',{cache:'no-store'});
+    const response=await request('/api/run/status',{cache:'no-store'});
     if(!response.ok)throw Error(response.status);
     const data=await response.json();
     if(revision===jobRevision)displayJob(data,Boolean(data.job_id&&job?.job_id===data.job_id));
@@ -655,7 +672,7 @@ $('carton').onchange=async()=>{
 };
 async function refresh(){if(busy||saving)return;busy=true;try{
 const chosen=$('runs').value,selector=$('carton'),box=selector.value;
-const resp=await fetch('/api/state?run='+encodeURIComponent(chosen)+(cartonReady?'&carton='+encodeURIComponent(box):''),{cache:'no-store'});
+const resp=await request('/api/state?run='+encodeURIComponent(chosen)+(cartonReady?'&carton='+encodeURIComponent(box):''),{cache:'no-store'});
 if(resp.status===400)cartonReady=false;
 if(resp.status===404&&chosen&&chosen===$('runs').value&&box===selector.value){
   selectReplay(box);

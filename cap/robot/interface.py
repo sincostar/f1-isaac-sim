@@ -38,7 +38,13 @@ class CheckedRobotActions(RobotActions, Protocol):
         ...
 
     def preflight_sequence(self, checkpoints, obstacles, **options):
-        """Validate and retain one continuous, collision-checked joint sequence."""
+        """Check (phase, side, goal, ticks) or (phase, "lr", goals_by_side, ticks).
+
+        A dual-arm checkpoint moves both arms over the same time interval.
+        Optional table_z sets the world-Z clearance floor.
+        With return_to_start, the last dual goal must request the measured
+        starting tip poses and will use the original arm configuration.
+        """
         ...
 
     def execute_planned(self, plan) -> None:

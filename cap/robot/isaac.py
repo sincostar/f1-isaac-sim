@@ -118,6 +118,19 @@ class IsaacRobot:
         self.envelope_overlaps = {}
         self.bounds_local = {}
         self.sphere_local = self._collision_spheres(stage)
+        self.claws = {side: [] for side in "lr"}
+        if profile.name == "f1":
+            cache = UsdGeom.XformCache()
+            for side in "lr":
+                for blade in "UD":
+                    name = f"{side.upper()}_{blade}_Claw"
+                    link = self.links.index(name + "_Link")
+                    points = self._collision_points(stage, cache, name + "_Link")
+                    lower, upper = points.min(axis=0), points.max(axis=0)
+                    joint = UsdPhysics.PrismaticJoint.Get(stage, profile.robot_root + "/Joints/" + name + "_Joint")
+                    axis = Gf.Vec3f.Axis("XYZ".index(joint.GetAxisAttr().Get()))
+                    direction = np.array(joint.GetLocalRot1Attr().Get().Transform(axis))
+                    self.claws[side].append((link, (lower + upper) / 2, (upper - lower) / 2, direction))
 
     def lowered_f1_posture(self, stage, drop_m):
         """Lower the F1 shoulder frame while holding its orientation."""
@@ -286,6 +299,19 @@ class IsaacRobot:
     def _tool_orientation(self, wrist):
         return wrist if self.tool_rotation.magnitude() == 0 else wrist * self.tool_rotation
 
+    def _collision_points(self, stage, cache, name):
+        link_prim = stage.GetPrimAtPath(self.profile.robot_root + "/Bodies/" + name)
+        body_from_world = cache.GetLocalToWorldTransform(link_prim).GetInverse()
+        points = []
+        for prim in Usd.PrimRange(link_prim):
+            if prim.IsA(UsdGeom.Mesh) and prim.HasAPI(UsdPhysics.CollisionAPI):
+                body_from_mesh = cache.GetLocalToWorldTransform(prim) * body_from_world
+                points.extend(body_from_mesh.Transform(Gf.Vec3d(p))
+                              for p in UsdGeom.Mesh(prim).GetPointsAttr().Get())
+        if not points:
+            raise RuntimeError(f"No collision mesh for {name}")
+        return np.asarray(points, dtype=float)
+
     def _collision_spheres(self, stage):
         """Build conservative local spheres around the imported collision meshes."""
         transforms = UsdGeom.XformCache()
@@ -294,18 +320,7 @@ class IsaacRobot:
             names = self.profile.arm_link_names(side) + self.profile.checked_wrist_attachment_links(side)
             for name in names:
                 link_index = self.links.index(name)
-                link_prim = stage.GetPrimAtPath(self.profile.robot_root + "/Bodies/" + name)
-                body_from_world = transforms.GetLocalToWorldTransform(link_prim).GetInverse()
-                points = []
-                for prim in Usd.PrimRange(link_prim):
-                    if not prim.IsA(UsdGeom.Mesh) or not prim.HasAPI(UsdPhysics.CollisionAPI):
-                        continue
-                    body_from_mesh = transforms.GetLocalToWorldTransform(prim) * body_from_world
-                    points.extend(body_from_mesh.Transform(Gf.Vec3d(p))
-                                  for p in UsdGeom.Mesh(prim).GetPointsAttr().Get())
-                if not points:
-                    raise RuntimeError(f"No collision mesh for {name}")
-                local = np.asarray(points, dtype=float)
+                local = self._collision_points(stage, transforms, name)
                 lower, upper = local.min(axis=0), local.max(axis=0)
                 center = (lower + upper) / 2
                 radius = float(np.max(np.linalg.norm(local - center, axis=1)))
@@ -524,7 +539,7 @@ class IsaacRobot:
                 raise ReachabilityError(f"{side}: requested jaw outside joint limits", self.reach_failure)
         return result.x
 
-    def _planned_boxes(self, side, q, base_q, base_transforms):
+    def _planned_boxes(self, side, q, base_q, base_transforms, *, include_claws=False):
         points, rotations, _, _, _, _ = self._state_at(side, q, base_q, base_transforms)
         wrist = self.wrist[side]
         wrist_delta = rotations[wrist] * Rotation.from_quat(base_transforms[wrist, 3:]).inv()
@@ -539,9 +554,112 @@ class IsaacRobot:
             center, extent = self.bounds_local[index]
             rotation = rotations[index]
             boxes[self.links[index]] = (point + rotation.apply(center), rotation.as_matrix(), extent)
+        if include_claws:
+            jaw_delta = q[self.grip[side]] - base_q[self.grip[side]]
+            for link, center, extent, axis in self.claws[side]:
+                rotation = wrist_delta * Rotation.from_quat(base_transforms[link, 3:])
+                point = points[wrist] + wrist_delta.apply(base_transforms[link, :3] - base_transforms[wrist, :3])
+                boxes[self.links[link]] = (point + rotation.apply(center + jaw_delta * axis),
+                                          rotation.as_matrix(), extent)
         return boxes
 
-    def preflight_sequence(self, checkpoints, obstacles, *, camera_margin=MARGIN):
+    def _preflight_bimanual_step(self, phase, goals, ticks, q, base_q, base_transforms,
+                                 obstacles, camera_margin, table_z, diagnostics, index, home):
+        next_q = q.copy()
+        for side in "lr":
+            goal = goals[side]
+            state = self._state_at(side, q, base_q, base_transforms)
+            try:
+                arm = self.arm[side]
+                if home:
+                    _, _, _, _, tip, wrist = self._state_at(side, base_q, base_q, base_transforms)
+                    position_error = np.linalg.norm(tip - goal[0])
+                    rotation_error = np.degrees((wrist * goal[1].inv()).magnitude())
+                    if position_error > .001 or rotation_error > .5:
+                        raise ReachabilityError("Return goal differs from the measured starting pose")
+                    next_q[arm] = base_q[arm]
+                    margin = np.min(np.minimum(base_q[arm] - self.limits[arm, 0],
+                                               self.limits[arm, 1] - base_q[arm]))
+                    diagnostics.append((position_error, rotation_error, np.degrees(margin)))
+                else:
+                    next_q[arm] = self._arm_solution(
+                        phase, side, goal, q, base_transforms, preflight=True,
+                        state=state, diagnostics=diagnostics,
+                    )
+            except ReachabilityError as exc:
+                self.reach_failure = None
+                raise ReachabilityError(str(exc), dict(
+                    exc.details or {}, waypoint_index=index,
+                    target_rotation_xyzw=goal[1].as_quat().tolist(),
+                )) from exc
+            next_q[self.grip[side]] = self.profile.jaw_position(goal[2])
+
+        delta = next_q - q
+        samples = max(1, math.ceil(np.max(np.abs(delta[self.arm_indices])) / math.radians(1)))
+        obstacle_boxes = {}
+        for panel in obstacles:
+            if "box" in panel:
+                box = panel["box"]
+            else:
+                box = flap_panel_box(
+                    panel["hinge"], panel["angle"], panel["inward_sign"], panel["flap_axis"],
+                    half_width=panel.get("half_width"), depth=panel.get("depth"),
+                    yaw=panel.get("yaw", 0.),
+                )
+            center, rotation, extent = box
+            obstacle_boxes[panel["name"]] = center, rotation, extent + panel.get("padding", 0.)
+        panel_array = tuple(map(np.asarray, zip(*obstacle_boxes.values())))
+        min_clearance = float("inf")
+
+        def check(gaps, links, others, side):
+            nonlocal min_clearance
+            pair = np.unravel_index(np.argmin(gaps), gaps.shape)
+            gap = float(gaps[pair])
+            min_clearance = min(min_clearance, gap)
+            if gap <= 0:
+                link, obstacle = links[pair[0]], others[pair[1]]
+                raise ReachabilityError(
+                    f"{link} swept into {obstacle} at {phase}",
+                    dict(reason="swept_collision", phase=phase, side=side, link=link,
+                         obstacle=obstacle, clearance_mm=round(gap * 1000, 1),
+                         waypoint_index=index, sample_fraction=float(fraction)),
+                )
+
+        for fraction in np.linspace(0., 1., samples + 1):
+            sample_q = q + fraction * delta
+            arms, names = {}, {}
+            for side in "lr":
+                boxes = self._planned_boxes(side, sample_q, base_q, base_transforms,
+                                            include_claws=True)
+                names[side] = list(boxes)
+                centers, axes, extents = map(np.asarray, zip(*boxes.values()))
+                extents += preflight_margins(self.profile, side, boxes, camera_margin)
+                arms[side] = centers, axes, extents
+                if table_z is not None:
+                    lower = centers[:, 2] - np.sum(np.abs(axes[:, 2, :]) * extents, axis=1)
+                    check((lower - table_z)[:, None], names[side], ["worktable"], side)
+                if obstacle_boxes:
+                    gaps = oriented_box_gaps(
+                        tuple(value[:, None] for value in arms[side]),
+                        tuple(value[None, :] for value in panel_array),
+                    )
+                    for j, obstacle in enumerate(obstacles):
+                        for i, link in enumerate(names[side]):
+                            if link in obstacle.get("allowed_links", ()):
+                                gaps[i, j] = np.inf
+                    check(gaps, names[side], list(obstacle_boxes), side)
+            gaps = oriented_box_gaps(
+                tuple(value[:, None] for value in arms["l"]),
+                tuple(value[None, :] for value in arms["r"]),
+            )
+            check(gaps, names["l"], names["r"], "lr")
+        moving = {side: [*self.arm[side], self.grip[side]] for side in "lr"}
+        return (phase, "lr", goals, ticks,
+                {side: next_q[indices].copy() for side, indices in moving.items()},
+                {side: q[indices].copy() for side, indices in moving.items()}), next_q, min_clearance
+
+    def preflight_sequence(self, checkpoints, obstacles, *, camera_margin=MARGIN, table_z=None,
+                           return_to_start=False):
         """Solve one continuous joint branch and reject any unsafe swept sample."""
         q = self.joint_positions()
         base_q = q.copy()
@@ -549,8 +667,22 @@ class IsaacRobot:
         planned = []
         diagnostics = []
         min_clearance = float("inf")
+        if return_to_start:
+            checkpoints = list(checkpoints)
+            if not checkpoints or checkpoints[-1][1] != "lr":
+                raise ValueError("Returning to start requires a final dual-arm checkpoint")
 
         for index, (phase, side, goal, ticks) in enumerate(checkpoints):
+            if side == "lr":
+                obstacles_at_step = list(obstacles(index) if callable(obstacles) else obstacles)
+                step, q, gap = self._preflight_bimanual_step(
+                    phase, goal, ticks, q, base_q, base_transforms, obstacles_at_step,
+                    camera_margin, table_z, diagnostics, index,
+                    return_to_start and index == len(checkpoints) - 1,
+                )
+                planned.append(step)
+                min_clearance = min(min_clearance, gap)
+                continue
             state = self._state_at(side, q, base_q, base_transforms)
             arm = self.arm[side]
             evidence = dict(
@@ -569,6 +701,7 @@ class IsaacRobot:
                 raise ReachabilityError(str(exc), {**(exc.details or {}), **evidence}) from exc
             next_q = q.copy()
             next_q[arm] = solution
+            next_q[self.grip[side]] = self.profile.jaw_position(goal[2])
             delta = solution - q[arm]
             samples = max(1, int(np.ceil(np.max(np.abs(delta)) / np.deg2rad(1.0))))
             other = "r" if side == "l" else "l"
@@ -622,6 +755,28 @@ class IsaacRobot:
     def execute_planned(self, plan):
         for phase, side, goal, ticks, solution, start in plan:
             desired = self.target.copy()
+            if side == "lr":
+                indices = [i for arm in "lr" for i in (*self.arm[arm], self.grip[arm])]
+                endpoint = np.concatenate([solution[arm] for arm in "lr"])
+                origin = np.concatenate([start[arm] for arm in "lr"])
+                # The swept arm check starts at measured joints. The first
+                # command must also respect the preceding drive targets.
+                steps = max(1, math.ceil(ticks / 4), math.ceil(np.max(
+                    np.abs(endpoint - origin) / self.max_target_step[indices]
+                )))
+                for fraction in np.arange(1, steps + 1) / steps:
+                    sample = origin + fraction * (endpoint - origin)
+                    while np.any(np.abs(sample - self.target[0, indices])
+                                 > self.max_target_step[indices] + 1e-7):
+                        error = sample - self.target[0, indices]
+                        scale = np.max(np.abs(error) / self.max_target_step[indices])
+                        desired[0, indices] = self.target[0, indices] + error / scale
+                        self.target[:] = desired
+                        self.advance(4, phase)
+                    desired[0, indices] = sample
+                    self.target[:] = desired
+                    self.advance(4, phase)
+                continue
             arm = self.arm[side]
             desired[0, self.grip[side]] = self.profile.jaw_position(goal[2])
             steps = max(math.ceil(ticks / 4), math.ceil(

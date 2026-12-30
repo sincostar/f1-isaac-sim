@@ -1,23 +1,32 @@
-"""Localhost dashboard for F1 and G2 CaP sessions. Requires Python 3.8+."""
+"""F1 and G2 CaP dashboard and TCP console gateway. Requires Python 3.8+."""
 
 import argparse
 import atexit
 from collections import deque
+from contextlib import closing, suppress
+from dataclasses import dataclass, field
 from hashlib import sha256
+import hmac
+from html import escape
+from http.client import HTTPConnection, HTTPException
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 from math import isfinite
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
 from threading import Event, Lock, Thread
 from time import monotonic, time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlsplit
 from uuid import uuid4
 from cap.environment.cartons import MODELS, PREFERENCE, REBOUND_MODELS, canonical_carton, selected_carton
 
@@ -492,24 +501,201 @@ def run_metadata(path):
         return metadata
 
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+FORWARD_HEADERS = ("X-Forwarded-For", "Forwarded", "CF-Connecting-IP", "X-Real-IP")
+PAGES = ("/", "/tcp", "/tcp/")
+
+
+@dataclass(frozen=True)
+class MonitorConfig:
+    tcp_port: int = 8012
+    auth_token: str = field(default="", repr=False)
+    auth_enabled: bool = False
+    require_local_auth: bool = False
+
+    def valid_token(self, value):
+        if not self.auth_enabled or not isinstance(value, str):
+            return False
+        try:
+            return hmac.compare_digest(self.auth_token.encode(), value.encode())
+        except UnicodeEncodeError:
+            return False
+
+    @property
+    def cookie(self):
+        return hmac.new(self.auth_token.encode(), b"cap-auth-v1", sha256).hexdigest()
+
+
+def is_allowed_origin(headers):
+    origin = headers.get("Origin")
+    if origin is None:
+        return True
+    host = headers.get("Host", "")
+    if hasattr(headers, "get_all") and any(len(headers.get_all(k, [])) != 1 for k in ("Host", "Origin")):
+        return False
+    try:
+        parsed = urlsplit(origin)
+        return (parsed.scheme in ("http", "https") and bool(parsed.hostname)
+                and "@" not in host and not re.search(r"[\s\\,]", host)
+                and parsed.netloc.lower() == host.lower()
+                and origin.lower() == parsed.scheme + "://" + host.lower())
+    except ValueError:
+        return False
+
+
+def safe_next(target):
+    if isinstance(target, str) and target.startswith("/"):
+        decoded = unquote(target)
+        if not decoded.startswith("//") and not re.search(r"[\\\x00-\x1f\x7f\ud800-\udfff]", decoded):
+            return target
+    return "/"
+
+
+def gateway_page(title, content):
+    return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} · F1 / G2</title>
+<style>
+*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;
+background:#111619;color:#ecf2ef;font:15px/1.6 "Microsoft YaHei",sans-serif}}
+main{{width:min(92vw,480px);padding:32px;background:#1b2327;border:1px solid #344146;border-radius:12px}}
+h1{{font-size:23px;margin:6px 0 20px}}small,a{{color:#7fe4bd}}p,label{{color:#aab9b8}}
+code,input,button{{display:block;width:100%;margin:8px 0 18px;padding:12px;border-radius:6px;
+border:1px solid #344146;background:#141d21;color:inherit;overflow-wrap:anywhere}}
+button{{background:#7fe4bd;color:#111619;font-weight:bold;cursor:pointer;margin-bottom:0}}
+output{{color:#f5b278}}
+</style><main><small>F1 / G2　双臂开箱实验台</small><h1>{title}</h1>{content}</main></html>""".encode()
+
+
+def login_page(target):
+    return gateway_page("登录实验台", """
+<form method="post" data-next="%s">
+  <label>访问令牌<input type="password" autocomplete="current-password" required autofocus
+    placeholder="输入启动终端中显示的令牌"></label>
+  <output role="alert"></output><button>登录</button>
+</form>
+<script>
+const form = document.querySelector('form');
+form.onsubmit = async event => {
+  event.preventDefault();
+  const output = form.querySelector('output');
+  try {
+    const response = await fetch('/api/auth/login', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({token:form.querySelector('input').value, next:form.dataset.next})
+    });
+    const result = await response.json();
+    if (response.ok) location.replace(result.next);
+    else output.textContent = result.error;
+  } catch { output.textContent = '登录失败，请检查连接后重试'; }
+};
+</script>""" % escape(safe_next(target)))
+
+
+def bridge_websocket(client, reader, backend):
+    """read1 drains any frames buffered while parsing the client handshake."""
+    def pump(read, destination):
+        try:
+            while chunk := read(65536):
+                destination.sendall(chunk)
+        except OSError:
+            pass
+        finally:
+            # Interrupt the other pump even if it is blocked in read or sendall.
+            for sock in (backend, client):
+                with suppress(OSError):
+                    sock.shutdown(socket.SHUT_RDWR)
+                sock.close()
+
+    upstream = Thread(target=pump, args=(reader.read1, backend), daemon=True)
+    upstream.start()
+    pump(backend.recv, client)
+    upstream.join()
+
+
 class Monitor(BaseHTTPRequestHandler):
     jobs = JobManager()
+    default_config = MonitorConfig()
 
-    def send_json(self, code, data):
+    @property
+    def config(self):
+        return getattr(self.server, "config", self.default_config)
+
+    def auth_status(self):
+        local = (ipaddress.ip_address(self.client_address[0]).is_loopback and
+                 not any(name in self.headers for name in FORWARD_HEADERS))
+        scheme, _, value = self.headers.get("Authorization", "").partition(" ")
+        valid = scheme.lower() == "bearer" and self.config.valid_token(value)
+        if self.config.auth_enabled and not valid:
+            cookies = SimpleCookie()
+            with suppress(CookieError):
+                cookies.load(self.headers.get("Cookie", ""))
+                if "cap_auth" in cookies:
+                    valid = hmac.compare_digest(cookies["cap_auth"].value.encode(), self.config.cookie.encode())
+        required = self.config.auth_enabled and (not local or self.config.require_local_auth)
+        return dict(auth_enabled=self.config.auth_enabled, authenticated=valid,
+                    needs_auth=required and not valid, is_loopback=local)
+
+    def send_cookie(self, clear=False):
+        value = "; Max-Age=0" if clear else self.config.cookie
+        secure = "; Secure" if self.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""
+        self.send_header("Set-Cookie", f"cap_auth={value}; Path=/; HttpOnly; SameSite=Lax{secure}")
+
+    def redirect(self, target, login=False):
+        self.send_response(302)
+        self.send_header("Location", target)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if login:
+            self.send_cookie()
+        self.end_headers()
+
+    def authorize(self, url):
+        navigation = self.command == "GET" and url.path in PAGES
+        if navigation and self.config.auth_enabled:
+            params = parse_qsl(url.query, keep_blank_values=True)
+            tokens = [v for k, v in params if k == "token"]
+            if tokens:
+                if len(tokens) != 1 or not self.config.valid_token(tokens[0]):
+                    self.send_json(401, {"error": "访问令牌无效"})
+                    return False
+                query = urlencode([(k, v) for k, v in params if k != "token"])
+                path = "/tcp/" if url.path == "/tcp" else url.path
+                self.redirect(path + ("?" + query if query else ""), login=True)
+                return False
+        if not self.auth_status()["needs_auth"]:
+            return True
+        if navigation and "Authorization" not in self.headers:
+            self.redirect("/login?" + urlencode({"next": safe_next(self.path)}))
+        else:
+            self.send_json(401, {"error": "需要访问令牌认证"})
+        return False
+
+    def send_json(self, code, data, *, cookie=None):
         payload = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(code)
+        if cookie is not None:
+            self.send_cookie(clear=cookie == "clear")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(payload)
+        if self.command != "HEAD":
+            self.wfile.write(payload)
 
     def do_POST(self):
-        if self.path not in ("/api/carton", "/api/run/start", "/api/run/stop", "/api/run/delete"):
-            return self.send_error(404)
-        origin = self.headers.get("Origin")
-        if origin is not None and origin != "http://" + self.headers.get("Host", ""):
+        if not is_allowed_origin(self.headers):
             return self.send_error(403)
+        url = urlsplit(self.path)
+        if url.path == "/api/auth/logout":
+            return self.send_json(200, {"ok": True}, cookie="clear")
+        login = url.path == "/api/auth/login"
+        if not login and not self.authorize(url):
+            return
+        if url.path.startswith("/tcp/"):
+            return self.proxy_tcp(url)
+        if not login and self.path not in ("/api/carton", "/api/run/start", "/api/run/stop", "/api/run/delete"):
+            return self.send_error(404)
         try:
             size = int(self.headers.get("Content-Length", 0))
             if self.path == "/api/run/stop" and size == 0:
@@ -523,6 +709,11 @@ class Monitor(BaseHTTPRequestHandler):
                 return self.send_json(200, self.jobs.start(validate_run_config(data)))
             if not isinstance(data, dict):
                 raise ValueError("请求必须是 JSON 对象")
+            if login:
+                if not self.config.valid_token(data.get("token")):
+                    return self.send_json(401, {"error": "访问令牌无效"})
+                target = data.get("next", parse_qs(url.query).get("next", ["/"])[0])
+                return self.send_json(200, {"ok": True, "next": safe_next(target)}, cookie="set")
             if self.path == "/api/run/delete":
                 self.jobs.delete(data.get("run_id"))
                 return self.send_json(200, {"run_id": data["run_id"], "deleted": True})
@@ -548,11 +739,119 @@ class Monitor(BaseHTTPRequestHandler):
         self.send_response(204)
         self.end_headers()
 
+    def send_page(self, code, payload):
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+
+    def proxy_tcp(self, url):
+        path = url.path[len("/tcp"):]
+        decoded = unquote(path)
+        if ".." in decoded or "\\" in decoded or decoded.startswith("//"):
+            return self.send_error(400)
+        tokens = self.headers.get("Connection", "").lower().split(",")
+        if (self.command == "GET" and path == "/ws" and "upgrade" in map(str.strip, tokens)
+                and self.headers.get("Upgrade", "").lower() == "websocket"):
+            if not is_allowed_origin(self.headers):
+                return self.send_error(403)
+            return self.proxy_websocket()
+
+        body = None
+        headers = {}
+        if self.command == "POST":
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                return self.send_error(400)
+            if not 0 <= size <= 1024 * 1024:
+                return self.send_error(413)
+            body = self.rfile.read(size)
+            if "Content-Type" in self.headers:
+                headers["Content-Type"] = self.headers["Content-Type"]
+
+        port = self.config.tcp_port
+        target = path + ("?" + url.query if url.query else "")
+        with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as backend:
+            try:
+                backend.request(self.command, target, body, headers)
+                response = backend.getresponse()
+            except (OSError, HTTPException):
+                if path != "/":
+                    return self.send_error(503)
+                return self.send_page(503, gateway_page("TCP 实时控制台尚未启动", fr"""
+<p>本机服务 127.0.0.1:{port} 未运行。请在仿真主机的项目目录中启动控制台。</p>
+<code>E:\isaac-sim-6.2.0\python.bat -m cap.tcp --remote</code>
+<p>若默认端口已被占用，请用 --monitor-port 指定空闲网关端口，用 --port {port} 指定控制台端口，再打开新终端显示的登录链接。</p>
+<a href="/">← 返回自动开箱实验台</a>"""))
+            with response:
+                self.send_response(response.status)
+                for name in ("Content-Type", "Cache-Control", "Content-Disposition", "Content-Length"):
+                    if name in response.headers:
+                        self.send_header(name, response.headers[name])
+                self.end_headers()
+                if self.command != "HEAD":
+                    with suppress(OSError, HTTPException):
+                        shutil.copyfileobj(response, self.wfile, length=65536)
+
+    def proxy_websocket(self):
+        self.close_connection = True
+        port = self.config.tcp_port
+        host = f"127.0.0.1:{port}"
+        lines = ["GET /ws HTTP/1.1", f"Host: {host}", f"Origin: http://{host}"]
+        for name in ("Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version",
+                     "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"):
+            if name in self.headers:
+                value = self.headers[name]
+                if "\r" in value or "\n" in value:
+                    return self.send_error(400)
+                lines.append(f"{name}: {value}")
+        try:
+            backend = socket.create_connection(("127.0.0.1", port), timeout=5)
+        except OSError:
+            return self.send_error(503)
+        with backend:
+            try:
+                backend.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+                response = bytearray()
+                while b"\r\n\r\n" not in response:
+                    chunk = backend.recv(8192)
+                    if not chunk or len(response) > 65536:
+                        return self.send_error(502)
+                    response.extend(chunk)
+            except OSError:
+                return self.send_error(503)
+            self.connection.sendall(response)
+            if response.split(b" ", 2)[1:2] == [b"101"]:
+                backend.settimeout(None)
+                bridge_websocket(self.connection, self.rfile, backend)
+
+    def do_HEAD(self):
+        url = urlsplit(self.path)
+        if not self.authorize(url):
+            return
+        if url.path.startswith("/tcp/"):
+            return self.proxy_tcp(url)
+        self.send_error(404)
+
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == "/login":
+            return self.send_page(200, login_page(parse_qs(url.query).get("next", ["/"])[0]))
+        if url.path == "/api/auth/status":
+            return self.send_json(200, self.auth_status())
+        if not self.authorize(url):
+            return
+        if url.path == "/tcp":
+            return self.redirect("/tcp/" + ("?" + url.query if url.query else ""))
+        if url.path.startswith("/tcp/"):
+            return self.proxy_tcp(url)
         if url.path == "/":
-            payload = (ROOT / "cap/dashboard.html").read_bytes()
-            mime = "text/html; charset=utf-8"
+            return self.send_page(200, (ROOT / "cap/dashboard.html").read_bytes())
         elif url.path == "/api/run/status":
             return self.send_json(200, self.jobs.status())
         elif url.path == "/api/state":
@@ -662,11 +961,79 @@ class Monitor(BaseHTTPRequestHandler):
         pass
 
 
+class IPv6Server(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
+def create_server(host="127.0.0.1", port=8765, tcp_port=8012, auth_token=None,
+                  auth_enabled=None, require_local_auth=False):
+    if auth_enabled is None:
+        auth_enabled = host.lower() not in LOCAL_HOSTS or bool(auth_token)
+    enabled = auth_enabled or require_local_auth
+    token = (auth_token or secrets.token_urlsafe(24)) if enabled else ""
+    server_class = IPv6Server if ":" in host else ThreadingHTTPServer
+    server = server_class((host, port), Monitor)
+    server.config = MonitorConfig(tcp_port, token, enabled, require_local_auth)
+    return server
+
+
+def add_access_options(parser, host_option="--host"):
+    parser.add_argument(host_option, default="127.0.0.1", help="Dashboard bind address")
+    parser.add_argument("--remote", action="store_true", help="Listen on all IPv4 interfaces with token auth")
+    parser.add_argument("--auth-token", default=os.environ.get("CAP_AUTH_TOKEN"), help="Default: CAP_AUTH_TOKEN")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--require-local-auth", action="store_true", help="Authenticate loopback clients too")
+    group.add_argument("--no-auth", action="store_true", help="Disable dashboard authentication (unsafe on LAN)")
+
+
+def access_options(args, host):
+    if args.remote:
+        host = "0.0.0.0"
+    enabled = not args.no_auth and (host.lower() not in LOCAL_HOSTS or bool(args.auth_token)
+                                    or args.require_local_auth)
+    return dict(host=host, auth_token=args.auth_token, auth_enabled=enabled,
+                require_local_auth=args.require_local_auth)
+
+
+def lan_addresses():
+    try:
+        addresses = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+    except OSError:
+        return []
+    ips = {ipaddress.ip_address(info[4][0]) for info in addresses}
+    tun = ipaddress.ip_network("198.18.0.0/15")
+    return [str(ip) for ip in sorted(ips) if not (ip.is_loopback or ip.is_link_local
+                                                  or ip.is_unspecified or ip in tun)]
+
+
+def print_access(server):
+    host, port = server.server_address[:2]
+    remote = host not in LOCAL_HOSTS
+    local = "[::1]" if host == "::1" else "127.0.0.1"
+    print(f"Local: http://{local}:{port}/")
+    config = server.config
+    if config.auth_enabled:
+        print(f"Access token: {config.auth_token}")
+    elif remote:
+        print("WARNING: --no-auth exposes simulation controls without authentication!")
+    addresses = lan_addresses() if host == "0.0.0.0" else [host]
+    for address in addresses or ["<LAN-IP>"]:
+        name = f"[{address}]" if ":" in address else address
+        url = f"http://{name}:{port}/"
+        if remote:
+            print(f"LAN: {url}   TCP: {url}tcp/")
+        if config.auth_enabled:
+            print(f"Login: {url}?{urlencode({'token': config.auth_token})}")
+    sys.stdout.flush()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    add_access_options(parser)
     parser.add_argument("--port", type=int, default=8765)
-    port = parser.parse_args().port
+    parser.add_argument("--tcp-port", type=int, default=8012)
+    args = parser.parse_args()
     atexit.register(Monitor.jobs.stop)
-    with ThreadingHTTPServer(("127.0.0.1", port), Monitor) as server:
-        print(f"http://127.0.0.1:{server.server_port}", flush=True)
+    with create_server(port=args.port, tcp_port=args.tcp_port, **access_options(args, args.host)) as server:
+        print_access(server)
         server.serve_forever()

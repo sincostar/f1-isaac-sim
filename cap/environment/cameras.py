@@ -24,6 +24,7 @@ class CameraRecorder:
         self.sensor_model = None
         self.diagnostic_frames = {}
         self._frame_ticks = {}
+        self._synchronized_tick = None
         self._sample = 0
         if sensor_profile != "none":
             from .sensor_noise import SensorModel
@@ -173,6 +174,11 @@ class CameraRecorder:
             if frame_index is None and self.sensor_model is not None:
                 self._sample += 1
                 frame_index = (1 << 32) + self._sample
+            if frame_index != self._synchronized_tick:
+                # A monitor capture can cache an earlier RTX result at this
+                # tick. Only reuse frames sampled after the render barrier.
+                self._frame_ticks.clear()
+                self._synchronized_tick = frame_index
             clouds = {}
             links = robot.robot.get_link_transforms()[0]
             if self.perception == "seg":

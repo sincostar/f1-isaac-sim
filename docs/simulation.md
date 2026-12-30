@@ -131,6 +131,8 @@ Ubuntu 本地启动可使用 `bash tools/run_f1_ubuntu.sh --gui`。脚本默认�
 python .\monitor.py
 ```
 
+如需从其他设备访问实验台和 TCP 控制台，请参阅[单端口远程访问指南](remote-access.md)。
+
 [![F1 / G2 动态场景实验台界面](dashboard-studio-ui.png)](dashboard-studio-ui.png)
 
 实验台既可浏览 `runs/` 下的历史回放，也内置可折叠的 **「动态场景配置台」**：
@@ -148,7 +150,7 @@ python .\monitor.py
 
 每个入口有 7 种外观 × 4 种接触形状 × 3 种填充状态，共 84 组。六个入口合计 504 组。此检查验证 USD 能否加载和组合，开箱成功率需另行运行策略评估。
 
-- [策略参数](../policies/) 固定默认的躯干复位角 `lean`（度）和外盖切入偏移 `depth`（米）。策略动作由 Python 控制器生成。[ONNX 文件](../cap/robot/models/carton_seg.onnx) 是纸箱分割权重，运行不需要模型服务。
+- [策略参数](../policies/) 固定默认的躯干复位角 `lean`（度）和外盖切入偏移 `depth`（米）。策略动作由 Python 控制器生成（含自由箱跨尺寸泛化、遮挡容忍试探感知及 RGB-D 闭环双臂协同摆正）。[ONNX 文件](../cap/robot/models/carton_seg.onnx) 是纸箱分割权重，运行不需要模型服务。
 - [策略与场景清单](../policies/SHA256SUMS) 固定三套控制器、共用代码、参数、模型、场景和运行资产的 SHA-256。克隆后可用 `python tools/verify_snapshot.py` 校验。
 - [实验与复现说明](experiments.md) 包含参数搜索、指定箱体位置、验收读数和测试命令。
 - [资产索引](../asset/README.md) 列出工位和箱型入口。

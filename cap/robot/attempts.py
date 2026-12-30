@@ -27,8 +27,8 @@ class Attempts:
         self.emit(dict(flap=flap, side=side, action=action, result=result, **evidence))
         return result
 
-    def follows(self, flap, side, before):
-        after = self.carton.angle(flap)
+    def follows(self, flap, side, before, *, observe=None):
+        after = (observe or self.carton.angle)(flap)
         # A moving closed edge can shift several degrees in the depth fit.
         # Require both motion and a visibly lifted panel at the probe endpoint.
         reference = before[1] if isinstance(before, tuple) else before

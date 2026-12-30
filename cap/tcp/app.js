@@ -1,5 +1,10 @@
 import {create} from './view.js';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const BASE_URL = new URL('./', location.href);
+const wsUrl = new URL('ws', BASE_URL);
+wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+const viaMonitor = location.pathname.startsWith('/tcp/');
+if (viaMonitor) $('#auto').href = '/';
 let ws,state,owner=false,view,pointSeq=-1,imageSeq=-1,recording=false,jogTimer=null;
 function info(t){$('#log').textContent=new Date().toLocaleTimeString()+' · '+t+'\n'+$('#log').textContent.slice(0,700)}
 function send(c){if(ws?.readyState!==WebSocket.OPEN){info('TCP 服务未连接');return false}if(!owner&&!['claim','estop'].includes(c.op)){info('请先取得控制权，再发送控制指令');return false}ws.send(JSON.stringify(c));return true}
@@ -184,7 +189,7 @@ function updateImages(s) {
   imageSeq = s.seq;
   for (const img of cameraImages) {
     const name = img.dataset.camera;
-    if (!s.cameras || s.cameras.includes(name)) img.src = '/' + name + '.jpg?seq=' + s.seq;
+    if (!s.cameras || s.cameras.includes(name)) img.src = new URL(name + '.jpg?seq=' + s.seq, BASE_URL).href;
   }
 }
 
@@ -315,7 +320,7 @@ function renderState(s) {
 }
 
 function connect() {
-  ws = new WebSocket('ws://' + location.host + '/ws');
+  ws = new WebSocket(wsUrl);
   ws.onopen = () => info('Isaac Sim TCP WebSocket 已连接');
   ws.onclose = () => {
     owner = false;
@@ -330,6 +335,7 @@ function connect() {
   };
   ws.onmessage = event => {
     const s = JSON.parse(event.data);
+    if (!viaMonitor && s.monitor) $('#auto').href = `${location.protocol}//${location.hostname}:${s.monitor}/`;
     if (s.notice) info(s.notice);
     else renderState(s);
   };

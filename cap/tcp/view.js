@@ -1,6 +1,6 @@
 import * as T from 'three';
-import {OrbitControls} from '/vendor/OrbitControls.js';
-import {TransformControls} from '/vendor/TransformControls.js';
+import {OrbitControls} from './vendor/OrbitControls.js';
+import {TransformControls} from './vendor/TransformControls.js';
 
 export function create(host, onDrag) {
   const renderer = new T.WebGLRenderer({antialias:true});
@@ -39,7 +39,7 @@ export function create(host, onDrag) {
   }
   reset();
   const groups=[];
-  fetch('/mesh').then(r=>{if(!r.ok)throw Error('robot mesh '+r.status);return r.arrayBuffer()}).then(buf=>{
+  fetch('./mesh').then(r=>{if(!r.ok)throw Error('robot mesh '+r.status);return r.arrayBuffer()}).then(buf=>{
     const dv=new DataView(buf);
     for(let off=0;off<buf.byteLength;){
       const i=dv.getUint32(off,true),n=dv.getUint32(off+4,true),m=dv.getUint32(off+8,true);

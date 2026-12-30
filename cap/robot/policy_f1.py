@@ -292,8 +292,9 @@ class Opening:
         return self.robot.preflight_sequence(
             [(name, side, goal, ticks) for name, goal, ticks in route], obstacles)
 
-    def select(self, flap, side, routes, panels, *, split_panel=None):
+    def select(self, flap, side, routes, panels, *, split_panel=None, prefer_clearance=0.):
         rejected = {}
+        best = None
         for label, route, intervals in routes:
             try:
                 plan, quality = self.check(side, route, panels, intervals, split_panel=split_panel)
@@ -305,11 +306,17 @@ class Opening:
                     self.attempts.record(flap, side, "preflight", "rejected", route=label,
                                          rejected_goal=details)
                 continue
-            self.attempts.record(flap, side, "preflight", "selected", route=label,
-                                 clearance_above_buffer_mm=round(quality[-1]*1000, 2),
-                                 commanded_joint_margin_deg=round(quality[2], 2))
-            return plan, label
-        return None, None
+            if best is None or quality[-1] > best[0][-1]:
+                best = quality, plan, label
+            if quality[-1] >= prefer_clearance:
+                break
+        if best is None:
+            return None, None
+        quality, plan, label = best
+        self.attempts.record(flap, side, "preflight", "selected", route=label,
+                             clearance_above_buffer_mm=round(quality[-1]*1000, 2),
+                             commanded_joint_margin_deg=round(quality[2], 2))
+        return plan, label
 
     def outer_routes(self, side, flap, start_angle):
         half_span, depth = self.carton.panel_dimensions(flap)
@@ -481,7 +488,7 @@ class Opening:
             _, route, intervals = self.outer_route(side, flap, before-3., config)
             probe_end = next(i for i, p in enumerate(plan) if p[0].endswith(".sweep"))
             self.robot.execute_planned(plan[:probe_end])
-            following = self.attempts.follows(flap, side, before)
+            following = self.probe_follows(flap, side, before)
             if not following and self.carton.panel_dimensions(flap)[1] < .12:
                 # The head can lose the small rear leaf behind the wrist
                 # when the wrist views fail their calibration check. Try
@@ -489,7 +496,7 @@ class Opening:
                 if self.carton.angle(flap) is None:
                     self.robot.execute_planned(plan[probe_end:probe_end+1])
                     probe_end += 1
-                    following = self.attempts.follows(flap, side, before)
+                    following = self.probe_follows(flap, side, before)
             if following:
                 if trial >= 4:
                     angle = self.follow_sweep(side, flap, plan[probe_end:], intervals[probe_end:])
@@ -497,6 +504,12 @@ class Opening:
                     self.robot.execute_planned(plan[probe_end:])
                     angle = self.carton.angle(flap)
             else:
+                recovered = self.recover_outer_probe(flap, side, intervals[probe_end-1])
+                if recovered is not None:
+                    before = self.carton.angle(flap) if recovered else None
+                    if before is None or not 0. <= before <= 28.:
+                        return False
+                    continue
                 angle = self.carton.angle(flap)
             self.attempts.record(flap, side, "opening", "visible" if angle is not None else "unknown",
                                  angle_deg=angle)
@@ -525,6 +538,12 @@ class Opening:
             if before is None or not 0. <= before <= 28.:
                 return False
         return False
+
+    def probe_follows(self, flap, side, before):
+        return self.attempts.follows(flap, side, before)
+
+    def recover_outer_probe(self, flap, side, band):
+        return None
 
     def finish_outer(self, side, flap, config, start):
         """Re-enter from the side at the observed angle and push over the crest."""
@@ -796,8 +815,12 @@ class Opening:
                 lead_angles = (-16., -25., -9., -32.)
             offsets = ((.024, .012), (.035, .028), (.044, .018), (.015, .028)) if (
                 not outer and side == "r") else ((.024, .012),)
-            for angle_bias, (inset, lift) in (
-                    (lead, offset) for lead in lead_angles for offset in offsets):
+            # The returning inner panel sweeps a wide angle during re-entry.
+            # If a single bounding box blocks the housing, check the same
+            # full interval as a union of smaller swept boxes.
+            splits = (None,) if outer else (None, flap)
+            for split, angle_bias, (inset, lift) in (
+                    (part, lead, offset) for part in splits for lead in lead_angles for offset in offsets):
                 index = min(range(len(choices)),
                             key=lambda i: abs(np.mean(choices[i][1])-predicted-angle_bias))
                 if outer:
@@ -825,7 +848,7 @@ class Opening:
                             bands.append({flap: ((1.-t)*a_band[0]+t*b_band[0],
                                                  (1.-t)*a_band[1]+t*b_band[1])})
                 try:
-                    path, _ = self.check(side, route, panels, bands)
+                    path, _ = self.check(side, route, panels, bands, split_panel=split)
                 except ReachabilityError as exc:
                     error = exc
                     continue
@@ -991,7 +1014,7 @@ class Opening:
             return True
         sign = -1. if side == "l" else 1.
         panels = self.panels()
-        angle = self.carton.shallow_inner_angle(start_leaf) if start_leaf else None
+        angle = self.carton.shallow_inner_angle(start_leaf) if start_leaf in FLAPS[2:] else None
         def routes():
             if angle is not None and angle < -17.:
                 jaw = self.current_jaw(side)

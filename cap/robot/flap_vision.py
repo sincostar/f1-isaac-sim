@@ -460,6 +460,7 @@ class VisualCarton:
                 if i < 2 else rim - inward*length/2)
 
     def refresh_pose(self, *, open_pair=False, max_step_m=None):
+        """Fit mounted depth to the walls, with an optional known motion budget."""
         clouds = self._views()
         walls = []
         head_wall = None
@@ -489,7 +490,7 @@ class VisualCarton:
         low_carton = self.dimensions[2] < .25
         max_step = .075 if low_carton else .15
         if max_step_m is not None:
-            max_step = min(max_step, max_step_m)
+            max_step = min(.15, max_step_m)
         if low_carton and fit is not None and (
             np.linalg.norm(fit[0] - center) >= max_step or fit[2] >= .002
         ):
@@ -557,6 +558,19 @@ class VisualCarton:
         """Use the exposed ends of an inner leaf when the tool hides its center."""
         return estimate_angle(self._views(), self.hinges[flap], flap, *self.panel_dimensions(flap),
                               yaw=self.yaw, wide_inner=True)
+
+    def probe_angle(self, flap, *, angle_range=(23., 94.)):
+        """Fit a lifted face when the narrow angle vote loses its view."""
+        inward, tangent = self.panel_axes(flap)
+        half_span, depth = self.panel_dimensions(flap)
+        estimates = {}
+        for name, cloud in self._views().items():
+            relative = cloud - self.hinges[flap]
+            angle = _probe_face(relative @ inward, relative @ tangent, relative[:, 2],
+                                half_span, depth, angle_range=angle_range)
+            if angle is not None:
+                estimates[name] = angle
+        return _combine_angle_views({}, estimates)
 
     def shallow_inner_angle(self, flap):
         """Fit the top face of a shallow lifted or depressed inner panel."""
@@ -797,6 +811,52 @@ def _exposed_inner_face(radial, along, z, half_span, depth):
             axial, face[:, 2], bins=(np.linspace(low, high, 5), np.linspace(left, right, 4)))
         if (coverage >= 2).sum() >= 8:
             return angle
+    return None
+
+
+def _probe_face(radial, along, z, half_span, depth, *, angle_range=(23., 94.)):
+    """Find a two-dimensional patch of either board face near the observed hinge."""
+    radius = np.hypot(radial, z)
+    keep = ((abs(along) < .98*half_span) & (z > .012)
+            & (radius > .22*depth) & (radius < depth+.008))
+    if keep.sum() < 40:
+        return None
+    section = np.column_stack((radial[keep], z[keep]))
+    along = along[keep]
+    stride = max(1, len(section)//1500)
+    sample = section[::stride]
+    lower, upper = angle_range
+    angles = np.deg2rad(np.arange(lower - 1., upper, 2.))
+    normals = np.column_stack((-np.sin(angles), np.cos(angles)))
+    offsets = np.arange(-.010, BOARD_THICKNESS+.008, .002)
+    residual = sample @ normals.T
+    votes = (abs(residual[..., None]-offsets) < .0028).sum(axis=0)
+    for index in np.argsort(votes, axis=None)[-20:][::-1]:
+        i, j = np.unravel_index(index, votes.shape)
+        face = abs(section @ normals[i]-offsets[j]) < .0028
+        if face.sum() < 40:
+            break
+        points = section[face]
+        center = points.mean(axis=0)
+        _, _, axes = np.linalg.svd(points-center, full_matrices=False)
+        angle = np.degrees(np.arctan2(axes[0, 1], axes[0, 0])) % 180.
+        theta = np.deg2rad(angle)
+        offset = center @ [-np.sin(theta), np.cos(theta)]
+        if not (lower <= angle <= upper and -.009 <= offset <= BOARD_THICKNESS+.007):
+            continue
+        axial = points @ [np.cos(theta), np.sin(theta)]
+        low, high = np.percentile(axial, (5, 95))
+        left, right = np.percentile(along[face], (5, 95))
+        span = right-left
+        # A wrist can hide the center while leaving a long strip beside it.
+        # Require area as well as extent in each direction to reject edges.
+        if (high-low < .32*depth or span < max(.012, .10*half_span)
+                or span*(high-low) < .064*half_span*depth):
+            continue
+        coverage, _, _ = np.histogram2d(
+            axial, along[face], bins=(np.linspace(low, high, 5), np.linspace(left, right, 4)))
+        if (coverage >= 3).sum() >= 8:
+            return float(angle)
     return None
 
 
