@@ -1,0 +1,725 @@
+{
+  "run": "20261221-131807-f98849",
+  "obs": {
+    "head": {
+      "rgb": "90-head.jpg",
+      "depth": "90-head-depth.npy",
+      "shape": [
+        300,
+        480
+      ]
+    },
+    "left": {
+      "rgb": "90-left.jpg",
+      "depth": "90-left-depth.npy",
+      "shape": [
+        360,
+        640
+      ]
+    },
+    "right": {
+      "rgb": "90-right.jpg",
+      "depth": "90-right-depth.npy",
+      "shape": [
+        360,
+        640
+      ]
+    }
+  },
+  "phases": {
+    "reset": {
+      "step": 90,
+      "angles": {
+        "OuterFrontFlap": 9.9,
+        "OuterBackFlap": 9.9,
+        "InnerLeftFlap": -0.1,
+        "InnerRightFlap": -0.1
+      }
+    },
+    "OuterFrontFlap.brace.approach": {
+      "step": 456,
+      "angles": {
+        "OuterFrontFlap": 10.0,
+        "OuterBackFlap": 10.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "OuterFrontFlap.brace.lower": {
+      "step": 552,
+      "angles": {
+        "OuterFrontFlap": 10.0,
+        "OuterBackFlap": 10.0,
+        "InnerLeftFlap": -0.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "OuterFrontFlap.brace.seat": {
+      "step": 600,
+      "angles": {
+        "OuterFrontFlap": 10.0,
+        "OuterBackFlap": 10.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "OuterFrontFlap.brace.load": {
+      "step": 720,
+      "angles": {
+        "OuterFrontFlap": 10.6,
+        "OuterBackFlap": -0.0,
+        "InnerLeftFlap": -0.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "OuterFrontFlap.brace.settle": {
+      "step": 744,
+      "angles": {
+        "OuterFrontFlap": 10.9,
+        "OuterBackFlap": -0.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "OuterFrontFlap.align": {
+      "step": 960,
+      "angles": {
+        "OuterFrontFlap": 11.1,
+        "OuterBackFlap": 0.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "OuterFrontFlap.lower": {
+      "step": 1104,
+      "angles": {
+        "OuterFrontFlap": 11.1,
+        "OuterBackFlap": -0.0,
+        "InnerLeftFlap": -0.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "OuterFrontFlap.insert": {
+      "step": 1224,
+      "angles": {
+        "OuterFrontFlap": 11.1,
+        "OuterBackFlap": 0.0,
+        "InnerLeftFlap": -0.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "OuterFrontFlap.probe": {
+      "step": 1440,
+      "angles": {
+        "OuterFrontFlap": 46.2,
+        "OuterBackFlap": -0.0,
+        "InnerLeftFlap": -0.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "OuterFrontFlap.sweep": {
+      "step": 2736,
+      "angles": {
+        "OuterFrontFlap": 153.2,
+        "OuterBackFlap": -0.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "OuterFrontFlap.release": {
+      "step": 2784,
+      "angles": {
+        "OuterFrontFlap": 150.1,
+        "OuterBackFlap": -0.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "OuterFrontFlap.observe": {
+      "step": 2952,
+      "angles": {
+        "OuterFrontFlap": 149.6,
+        "OuterBackFlap": -0.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "OuterFrontFlap.unbrace": {
+      "step": 3144,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 10.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "OuterFrontFlap.unbrace.settle": {
+      "step": 3168,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 10.0,
+        "InnerLeftFlap": -0.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "transfer.withdraw": {
+      "step": 12000,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "transfer.park": {
+      "step": 12216,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "OuterBackFlap.brace.approach": {
+      "step": 3744,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 10.0,
+        "InnerLeftFlap": -0.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "OuterBackFlap.brace.lower": {
+      "step": 3840,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 10.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "OuterBackFlap.brace.seat": {
+      "step": 3888,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 10.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "OuterBackFlap.brace.load": {
+      "step": 4008,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 10.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": -2.7
+      }
+    },
+    "OuterBackFlap.brace.settle": {
+      "step": 4032,
+      "angles": {
+        "OuterFrontFlap": 149.9,
+        "OuterBackFlap": 10.1,
+        "InnerLeftFlap": 0.1,
+        "InnerRightFlap": -4.7
+      }
+    },
+    "OuterBackFlap.align": {
+      "step": 4224,
+      "angles": {
+        "OuterFrontFlap": 149.9,
+        "OuterBackFlap": 10.1,
+        "InnerLeftFlap": 0.1,
+        "InnerRightFlap": -8.0
+      }
+    },
+    "OuterBackFlap.lower": {
+      "step": 4368,
+      "angles": {
+        "OuterFrontFlap": 149.9,
+        "OuterBackFlap": 10.1,
+        "InnerLeftFlap": 0.1,
+        "InnerRightFlap": -7.9
+      }
+    },
+    "OuterBackFlap.insert": {
+      "step": 4512,
+      "angles": {
+        "OuterFrontFlap": 149.9,
+        "OuterBackFlap": 9.5,
+        "InnerLeftFlap": 0.1,
+        "InnerRightFlap": -6.8
+      }
+    },
+    "OuterBackFlap.probe": {
+      "step": 4728,
+      "angles": {
+        "OuterFrontFlap": 150.3,
+        "OuterBackFlap": 45.4,
+        "InnerLeftFlap": 0.1,
+        "InnerRightFlap": -7.0
+      }
+    },
+    "OuterBackFlap.sweep": {
+      "step": 6000,
+      "angles": {
+        "OuterFrontFlap": 150.1,
+        "OuterBackFlap": 138.1,
+        "InnerLeftFlap": 0.1,
+        "InnerRightFlap": -6.4
+      }
+    },
+    "OuterBackFlap.recatch.align": {
+      "step": 7704,
+      "angles": {
+        "OuterFrontFlap": 149.9,
+        "OuterBackFlap": 130.6,
+        "InnerLeftFlap": 0.1,
+        "InnerRightFlap": -6.6
+      }
+    },
+    "OuterBackFlap.recatch.insert": {
+      "step": 7776,
+      "angles": {
+        "OuterFrontFlap": 149.9,
+        "OuterBackFlap": 123.2,
+        "InnerLeftFlap": 0.1,
+        "InnerRightFlap": -6.8
+      }
+    },
+    "OuterBackFlap.recatch": {
+      "step": 8112,
+      "angles": {
+        "OuterFrontFlap": 150.3,
+        "OuterBackFlap": 164.4,
+        "InnerLeftFlap": 0.1,
+        "InnerRightFlap": -7.1
+      }
+    },
+    "OuterBackFlap.release": {
+      "step": 8160,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 161.2,
+        "InnerLeftFlap": 0.1,
+        "InnerRightFlap": -7.4
+      }
+    },
+    "OuterBackFlap.observe": {
+      "step": 8400,
+      "angles": {
+        "OuterFrontFlap": 149.9,
+        "OuterBackFlap": 149.9,
+        "InnerLeftFlap": 0.1,
+        "InnerRightFlap": -7.1
+      }
+    },
+    "OuterBackFlap.unbrace": {
+      "step": 8592,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "OuterBackFlap.unbrace.settle": {
+      "step": 8616,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "InnerRightFlap.press.align": {
+      "step": 9168,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 0.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "InnerRightFlap.press.lower": {
+      "step": 9288,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": -0.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "InnerRightFlap.press.depress": {
+      "step": 9336,
+      "angles": {
+        "OuterFrontFlap": 149.8,
+        "OuterBackFlap": 149.8,
+        "InnerLeftFlap": 0.2,
+        "InnerRightFlap": -11.0
+      }
+    },
+    "InnerRightFlap.press.settle": {
+      "step": 9360,
+      "angles": {
+        "OuterFrontFlap": 149.7,
+        "OuterBackFlap": 149.7,
+        "InnerLeftFlap": 0.3,
+        "InnerRightFlap": -25.0
+      }
+    },
+    "InnerLeftFlap.align": {
+      "step": 9744,
+      "angles": {
+        "OuterFrontFlap": 149.6,
+        "OuterBackFlap": 149.6,
+        "InnerLeftFlap": 0.4,
+        "InnerRightFlap": -25.0
+      }
+    },
+    "InnerLeftFlap.lower": {
+      "step": 9840,
+      "angles": {
+        "OuterFrontFlap": 149.6,
+        "OuterBackFlap": 149.6,
+        "InnerLeftFlap": 0.4,
+        "InnerRightFlap": -25.0
+      }
+    },
+    "InnerLeftFlap.seam.align": {
+      "step": 9888,
+      "angles": {
+        "OuterFrontFlap": 149.6,
+        "OuterBackFlap": 149.6,
+        "InnerLeftFlap": 0.4,
+        "InnerRightFlap": -25.0
+      }
+    },
+    "InnerLeftFlap.seam.descend": {
+      "step": 9984,
+      "angles": {
+        "OuterFrontFlap": 149.6,
+        "OuterBackFlap": 149.6,
+        "InnerLeftFlap": 0.4,
+        "InnerRightFlap": -25.0
+      }
+    },
+    "InnerLeftFlap.insert": {
+      "step": 10104,
+      "angles": {
+        "OuterFrontFlap": 149.6,
+        "OuterBackFlap": 149.6,
+        "InnerLeftFlap": 1.1,
+        "InnerRightFlap": -25.0
+      }
+    },
+    "InnerLeftFlap.probe": {
+      "step": 10344,
+      "angles": {
+        "OuterFrontFlap": 149.8,
+        "OuterBackFlap": 149.9,
+        "InnerLeftFlap": 32.6,
+        "InnerRightFlap": -25.0
+      }
+    },
+    "InnerLeftFlap.sweep": {
+      "step": 11040,
+      "angles": {
+        "OuterFrontFlap": 149.9,
+        "OuterBackFlap": 149.9,
+        "InnerLeftFlap": 158.2,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "transfer.clear_press": {
+      "step": 10632,
+      "angles": {
+        "OuterFrontFlap": 149.7,
+        "OuterBackFlap": 149.7,
+        "InnerLeftFlap": 118.7,
+        "InnerRightFlap": -22.8
+      }
+    },
+    "transfer.lift_press": {
+      "step": 10704,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 116.8,
+        "InnerRightFlap": -1.8
+      }
+    },
+    "InnerLeftFlap.release": {
+      "step": 11712,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.3,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "InnerLeftFlap.settle": {
+      "step": 11784,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "InnerLeftFlap.observe": {
+      "step": 11904,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "InnerLeftFlap.reopen.align": {
+      "step": 11424,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 124.3,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "InnerLeftFlap.reopen": {
+      "step": 11592,
+      "angles": {
+        "OuterFrontFlap": 149.9,
+        "OuterBackFlap": 149.9,
+        "InnerLeftFlap": 148.9,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "InnerLeftFlap.support.observe": {
+      "step": 11616,
+      "angles": {
+        "OuterFrontFlap": 149.9,
+        "OuterBackFlap": 149.9,
+        "InnerLeftFlap": 154.4,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "InnerRightFlap.press.return": {
+      "step": 12288,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "InnerRightFlap.brace.approach": {
+      "step": 12816,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "InnerRightFlap.brace.lower": {
+      "step": 12936,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "InnerRightFlap.brace.seat": {
+      "step": 13032,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "InnerRightFlap.brace.load": {
+      "step": 13128,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "InnerRightFlap.brace.settle": {
+      "step": 13152,
+      "angles": {
+        "OuterFrontFlap": 149.8,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "InnerRightFlap.stage": {
+      "step": 13272,
+      "angles": {
+        "OuterFrontFlap": 149.9,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "InnerRightFlap.align": {
+      "step": 13632,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "InnerRightFlap.lower": {
+      "step": 13728,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": -0.0
+      }
+    },
+    "InnerRightFlap.descend": {
+      "step": 14040,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": 0.0
+      }
+    },
+    "InnerRightFlap.insert": {
+      "step": 14328,
+      "angles": {
+        "OuterFrontFlap": 149.8,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": 1.7
+      }
+    },
+    "InnerRightFlap.probe": {
+      "step": 15048,
+      "angles": {
+        "OuterFrontFlap": 150.3,
+        "OuterBackFlap": 150.1,
+        "InnerLeftFlap": 150.4,
+        "InnerRightFlap": 55.9
+      }
+    },
+    "InnerRightFlap.unbrace.clear": {
+      "step": 15144,
+      "angles": {
+        "OuterFrontFlap": 150.1,
+        "OuterBackFlap": 150.1,
+        "InnerLeftFlap": 150.3,
+        "InnerRightFlap": 57.5
+      }
+    },
+    "InnerRightFlap.unbrace": {
+      "step": 15264,
+      "angles": {
+        "OuterFrontFlap": 150.1,
+        "OuterBackFlap": 150.1,
+        "InnerLeftFlap": 150.3,
+        "InnerRightFlap": 57.5
+      }
+    },
+    "InnerRightFlap.unbrace.away": {
+      "step": 15408,
+      "angles": {
+        "OuterFrontFlap": 150.1,
+        "OuterBackFlap": 150.1,
+        "InnerLeftFlap": 150.3,
+        "InnerRightFlap": 57.5
+      }
+    },
+    "InnerRightFlap.unbrace.park": {
+      "step": 15576,
+      "angles": {
+        "OuterFrontFlap": 150.1,
+        "OuterBackFlap": 150.1,
+        "InnerLeftFlap": 150.3,
+        "InnerRightFlap": 57.4
+      }
+    },
+    "InnerRightFlap.unbrace.settle": {
+      "step": 15624,
+      "angles": {
+        "OuterFrontFlap": 150.1,
+        "OuterBackFlap": 150.1,
+        "InnerLeftFlap": 150.3,
+        "InnerRightFlap": 57.3
+      }
+    },
+    "InnerRightFlap.sweep": {
+      "step": 16200,
+      "angles": {
+        "OuterFrontFlap": 149.9,
+        "OuterBackFlap": 149.9,
+        "InnerLeftFlap": 150.2,
+        "InnerRightFlap": 157.0
+      }
+    },
+    "InnerRightFlap.release": {
+      "step": 16296,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": 156.2
+      }
+    },
+    "InnerRightFlap.settle": {
+      "step": 16368,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": 150.6
+      }
+    },
+    "InnerRightFlap.observe": {
+      "step": 16498,
+      "angles": {
+        "OuterFrontFlap": 150.0,
+        "OuterBackFlap": 150.0,
+        "InnerLeftFlap": 150.0,
+        "InnerRightFlap": 150.0
+      }
+    }
+  },
+  "joints": {
+    "body_joint_1": -0.1745329201221466,
+    "body_joint_2": -0.7330383062362671,
+    "body_joint_3": 0.6108652353286743,
+    "body_joint_4": 1.6919999472689295e-13,
+    "body_joint_5": -4.5956155547699495e-12,
+    "head_joint_1": -6.0020712358554995e-12,
+    "head_joint_2": -0.2897109091281891,
+    "AR10_10_08L_W4C1C15_joint_1": -1.420231819152832,
+    "AR10_10_08R_W4C1C15_joint_1": 1.420231819152832,
+    "head_joint_3": 4.80075397837898e-12,
+    "AR10_10_08L_W4C1C15_joint_2": 0.8445481657981873,
+    "AR10_10_08R_W4C1C15_joint_2": 0.8445481061935425,
+    "AR10_10_08L_W4C1C15_joint_3": 0.8946526050567627,
+    "AR10_10_08R_W4C1C15_joint_3": -0.8946526050567627,
+    "AR10_10_08L_W4C1C15_joint_4": 2.148240566253662,
+    "AR10_10_08R_W4C1C15_joint_4": 2.148240566253662,
+    "AR10_10_08L_W4C1C15_joint_5": 0.03608204424381256,
+    "AR10_10_08R_W4C1C15_joint_5": -0.03608211502432823,
+    "AR10_10_08L_W4C1C15_joint_6": -0.8726670742034912,
+    "AR10_10_08R_W4C1C15_joint_6": -0.8726670742034912,
+    "AR10_10_08L_W4C1C15_joint_7": -1.3962671756744385,
+    "AR10_10_08R_W4C1C15_joint_7": 1.3962671756744385,
+    "L_D_Claw_Joint": 2.947691424282084e-09,
+    "L_U_Claw_Joint": 2.9462703388105638e-09,
+    "R_D_Claw_Joint": 9.730420025277908e-09,
+    "R_U_Claw_Joint": 9.737094686101955e-09
+  }
+}

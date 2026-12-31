@@ -6,6 +6,8 @@
 
 [完整操作与提示词](docs/workcell-sop/README.md) · [测量数据样例](docs/workcell-sop/measurements.example.json) · [直接运行已有仿真](docs/simulation.md#启动) · [F1 TCP 实时控制台](docs/tcp-control.md)
 
+[F1 真机 HTTP RPC 联调指南](sim2real/README.md) · 工控机接入、只读检查、影子规划、真机执行与急停恢复
+
 ## 1 拍摄环境视频
 
 先把机器人、桌子和纸箱摆到采集开始时的状态。确认设备停稳后，用手机同一镜头连续拍摄，移动机位时让相邻画面保留同一个桌角或箱边。

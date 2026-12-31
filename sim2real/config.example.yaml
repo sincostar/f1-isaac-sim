@@ -1,0 +1,25 @@
+# Example only. Verify the origin, TCP and camera identities at your cell.
+base_url: http://127.0.0.1:8090
+camera_base_url: null  # e.g. http://127.0.0.1:8091 for f1-camera-rpc-v2
+client: direct         # direct or official
+timeout_s: 4
+task_timeout_s: 120
+poll_s: 0.08
+speed_scale: 0.03
+max_step_deg: 2.0
+drift_deg: 0.25
+jaw_tolerance_pct: 2
+stationary_deg: 0.05
+max_joint_age_ms: 150
+max_image_age_ms: 500
+max_rgb_depth_skew_ms: 10
+max_camera_skew_ms: 50
+tcp_preset: factory
+fk_position_mm: 1
+fk_rotation_deg: 0.1
+table_z_offset_m: 0.0
+workcell_origin_in_base_m: null
+camera_serials:
+  head: "CPBJ463000B6"
+  left_wrist: "260322276369"
+  right_wrist: "260322274065"

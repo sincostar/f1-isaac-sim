@@ -1,4 +1,4 @@
-# Publish the simulation only. Local CAD sources, hardware packages, run
+# Publish the simulation and RPC adapter. Local CAD sources, hardware packages, run
 # recordings and archived experiments share this directory on the lab PC.
 /*
 !/.gitignore
@@ -14,6 +14,12 @@
 !/asset/
 !/experiments/
 !/tests/
+!/sim2real/
+/sim2real/telemetry/
+/sim2real/workcell.yaml
+/sim2real/data/replay/*/*.jpg
+/sim2real/data/replay/*/*.png
+/sim2real/data/replay/*/*.npy
 
 /asset/*
 !/asset/README.md
