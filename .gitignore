@@ -24,6 +24,7 @@
 /asset/*
 !/asset/README.md
 !/asset/build_cartons.py
+!/asset/build_f1.py
 !/asset/build_carton_materials.py
 !/asset/build_table.py
 !/asset/render_table_previews.py
@@ -35,6 +36,7 @@
 !/asset/f1/f1.usd
 !/asset/f1/joint_mapping.json
 !/asset/f1/build_f1_cameras.py
+!/asset/f1/build_f1_materials.py
 !/asset/f1/camera_rig_calibrated_real.json
 !/asset/f1/textures/
 /asset/g2/*
