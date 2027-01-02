@@ -428,7 +428,7 @@ class Robot(CheckedModel):
             next_q = q.copy()
             next_q[indices] = chunk
             self._checked_sweep(
-                self._phase, s, q, next_q, q, self.transforms(q), panels, margin, table_z, {}
+                self._phase, s, q, next_q, q, self.transforms(q, collision=True), panels, margin, table_z, {}
             )
             self.live.check(self, self.feedback, next_q, s)
             body, deadline = self._binding(state, s, started)
@@ -481,7 +481,13 @@ class Robot(CheckedModel):
                 )
                 phase, s = row[:2]
                 self._confirm(phase)
-                self.feedback.drift(self.joint_positions(), before)
+                measured = self.joint_positions()
+                self.feedback.drift(measured, before)
+                jaw_target = measured.copy()
+                jaw_target[self.grip[s]] = jaw
+                if jaw_target[self.grip[s]] != measured[self.grip[s]]:
+                    self._checked_sweep(phase, s, measured, jaw_target, measured,
+                                        self.transforms(measured, collision=True), [], margin, None, {})
                 self._jaw(s, jaw)
                 self._arm(s, target, panels, margin, table_z)
         except BaseException as exc:

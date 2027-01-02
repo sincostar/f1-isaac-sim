@@ -35,7 +35,7 @@ class ShadowCarton:
         angle = self.angle(flap)
         return angle if angle is not None and abs(angle) < 30 else None
 
-    def refresh_pose(self, *, open_pair=False, max_step_m=None):
+    def refresh_pose(self, *, open_pair=False, max_step_m=None, closed_lid=False):
         return dict(
             updated=False,
             center_xy_m=self.center,

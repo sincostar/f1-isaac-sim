@@ -37,7 +37,7 @@ def test_mapping_and_fk(site, robot):
     np.testing.assert_allclose(robot.pose("l")[0], site.model.pose("l")[0])
     np.testing.assert_allclose(
         site.model.fk(q, base=True)[robot.feedback.flange["l"]][:3, 3],
-        [0.37842894, 0.25961668, 1.07401344],
+        [0.36942577, 0.38539849, 0.90229587],
         atol=1e-7,
     )
     assert not writes(site)
@@ -351,7 +351,7 @@ def test_preflight_and_site_envelope(site, robot, monkeypatch):
             rules.update(
                 path_bounds_source="site",
                 joint_bounds=[[-7, 7]] * 7,
-                workspace_bounds=[[0.377, 0.38], [0.258, 0.261], [1.073, 1.076]],
+                workspace_bounds=[[0.368, 0.371], [0.384, 0.387], [0.901, 0.904]],
             )
 
     site.change = constrain

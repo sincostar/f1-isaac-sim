@@ -176,7 +176,7 @@ def console(console_module):
     instance = console_module.Console.__new__(console_module.Console)
     instance.robot = robot
     instance.hub = SimpleNamespace(estop=False, frames={}, images={}, mesh=b'')
-    instance.env = SimpleNamespace(tick=12, recent_carton_body_contacts=dict)
+    instance.env = SimpleNamespace(profile=PROFILE, tick=12, recent_carton_body_contacts=dict)
     instance.teach = SimpleNamespace(recording=False, points=[], samples=[])
     instance.display = SimpleNamespace(mark=lambda *_: None, close=lambda: None)
     instance.body = list(range(16, 21))
@@ -209,7 +209,7 @@ def test_command_and_state(console, selected):
             'policy': (tip, R.identity()),
             'link7': ([0, 0, 0], R.identity()),
             'flange': ([0, 0, .1105], R.identity()),
-            'contact': ([.052, tip[1], .2525], R.identity()),
+            'contact': (PROFILE.wrist_to_contact_m[side], R.identity()),
             'custom': ([CUSTOM[0], CUSTOM[1] if side == 'l' else -CUSTOM[1], CUSTOM[2]], R.identity()),
         }[selected]
         np.testing.assert_allclose(state['offsets'][side], offset)
@@ -261,7 +261,9 @@ def test_live_usd_camera_basis_and_mount_fallback(console_module, stage):
         usd_pose = np.asarray(cache.GetLocalToWorldTransform(camera) * wrist_inverse).T
         expected = usd_pose @ np.diag([1, -1, -1, 1])
         np.testing.assert_allclose(matrix(initial[side]), expected, atol=1e-12)
-        np.testing.assert_allclose(expected[:, 2:], OPTICAL[side][:, 2:], atol=1e-7)
+        np.testing.assert_allclose(expected, OPTICAL[side], rtol=0, atol=1e-7)
+        local = np.asarray(usd_geom.Camera(camera).GetLocalTransformation()).T
+        np.testing.assert_allclose(local, CAMERAS[name]['local'], rtol=0, atol=1e-7)
 
         camera.SetActive(False)
         usd_geom.Xformable(mount).AddRotateZOp(opSuffix='test').Set(11.)

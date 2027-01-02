@@ -1,19 +1,36 @@
 """Wrist-camera housing clearance over the carton outer flaps."""
 from itertools import product
+from functools import lru_cache
+import math
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .interface import ReachabilityError
 from .profiles import get_profile
 
 
 def _housing(side, profile):
-    return np.array(list(product(*profile.camera_tool_bounds_m(side))))
+    bounds = profile.camera_tool_bounds_m(side)
+    if profile.name == "f1":
+        # Keep the outward millimetre rounding and drift margin in the
+        # clearance envelope, separate from the measured tool-frame bounds.
+        pad = profile.camera_drift_margin_m
+        bounds = [(lo - pad - .001, hi + pad + .001) for lo, hi in bounds]
+    return np.array(list(product(*bounds)))
 
 
 HOUSING = {side: _housing(side, get_profile("g2")) for side in "lr"}
 MARGIN = .015
 LINK_MARGIN = .008
+TCP_CLEARANCE = .002
+
+
+def sweep_sample_count(profile, delta, arm_indices, gripper_indices):
+    arm_travel = np.max(np.abs(delta[arm_indices])) / np.deg2rad(1.)
+    jaw_step = .001 if profile.gripper_unit == "prismatic_m" else np.deg2rad(1.)
+    jaw_travel = np.max(np.abs(delta[gripper_indices])) / jaw_step
+    return max(1, math.ceil(max(arm_travel, jaw_travel)))
 
 
 def preflight_margins(profile, side, names, camera_margin, *, stationary=False):
@@ -214,3 +231,126 @@ def world_boxes(transforms, local_bounds):
         boxes[index] = (transform[:3] + rotation.apply(center),
                         rotation.as_matrix(), half_extent)
     return boxes
+
+
+def collision_boxes_at(transforms, local_bounds):
+    """Transform per-link lists of local OBBs, retaining the link index of each box."""
+    indices, boxes = zip(*((index, box) for index, bounds in local_bounds.items() for box in bounds))
+    centers, axes, half = map(np.asarray, zip(*boxes))
+    poses = transforms[list(indices)]
+    rotations = Rotation.from_quat(poses[:, 3:]).as_matrix()
+    return indices, (poses[:, :3] + (rotations @ centers[..., None])[..., 0],
+                     rotations @ axes, half)
+
+
+def body_boxes_at(links, transforms, local_bounds):
+    if not local_bounds:
+        return (), ()
+    indices, boxes = collision_boxes_at(transforms, local_bounds)
+    return tuple(links[i] for i in indices), boxes
+
+
+@lru_cache(maxsize=128)
+def _ignored_body_boxes(profile, arm_names, body_names):
+    ignored = np.zeros((len(arm_names), len(body_names)), dtype=bool)
+    for side in "lr":
+        for arm, body in profile.ignored_body_collision_pairs(side):
+            i = np.flatnonzero(np.asarray(arm_names) == arm)
+            j = np.flatnonzero(np.asarray(body_names) == body)
+            ignored[np.ix_(i, j)] = True
+    return ignored
+
+
+def arm_body_gaps(profile, arm_names, arm_boxes, body, camera_margin=None, *, nearest=False):
+    """Signed SAT gaps between all arm and body OBBs, in metres.
+
+    Preflight reserves the existing link margin and camera calibration budget
+    on the arm side. Live envelope checks pass raw measured boxes. The nearest
+    query retains exact gaps for the minimum and all nonpositive pairs.
+    """
+    body_names, body_boxes = body
+    if not body_names:
+        return np.empty((len(arm_names), 0))
+    ignored = _ignored_body_boxes(profile, tuple(arm_names), body_names)
+    padding = np.zeros(len(arm_names))
+    if camera_margin is not None:
+        cameras = set(profile.camera_link_names("l") + profile.camera_link_names("r"))
+        padding = np.array([camera_margin + profile.camera_drift_margin_m if name in cameras
+                            else LINK_MARGIN for name in arm_names])
+    if not nearest:
+        gaps = oriented_box_gaps(tuple(value[:, None] for value in arm_boxes),
+                                 tuple(value[None, :] for value in body_boxes)) - padding[:, None]
+        gaps[ignored] = np.inf
+        return gaps
+
+    centers, axes, half = arm_boxes
+    other_centers, other_axes, other_half = body_boxes
+    delta = other_centers[None, :] - centers[:, None]
+    arm_axes = axes.transpose(0, 2, 1)[:, None]
+    body_axes = other_axes.transpose(0, 2, 1)[None]
+    cross_basis = np.abs(arm_axes @ other_axes[None])
+    a = np.abs((arm_axes @ delta[..., None])[..., 0]) - half[:, None] - (
+        cross_basis @ other_half[None, :, :, None])[..., 0]
+    b = np.abs((body_axes @ delta[..., None])[..., 0]) - other_half[None] - (
+        cross_basis.swapaxes(-1, -2) @ half[:, None, :, None])[..., 0]
+    # The six face axes give a lower bound on the full 15-axis SAT gap.
+    lower = np.maximum(a.max(axis=-1), b.max(axis=-1)) - padding[:, None]
+    lower[ignored] = np.inf
+    gaps = np.full_like(lower, np.inf)
+    i, j = np.unravel_index(lower.argmin(), lower.shape)
+    if not np.isfinite(lower[i, j]):
+        return gaps
+    upper = oriented_box_gap(tuple(value[i] for value in arm_boxes),
+                             tuple(value[j] for value in body_boxes)) - padding[i]
+    i, j = np.where(lower <= max(upper, 0.) + 1e-12)
+    gaps[i, j] = oriented_box_gaps(tuple(value[i] for value in arm_boxes),
+                                   tuple(value[j] for value in body_boxes)) - padding[i]
+    return gaps
+
+
+def check_arm_body_sample(profile, arm, body, camera_margin, *, phase, side, fraction, evidence):
+    names, boxes = arm
+    gaps = arm_body_gaps(profile, names, boxes, body, camera_margin, nearest=True)
+    if gaps.size:
+        i, j = np.unravel_index(gaps.argmin(), gaps.shape)
+        gap = float(gaps[i, j])
+        if not gap > 0:
+            link, obstacle = names[i], body[0][j]
+            raise ReachabilityError(
+                f"{link} swept into {obstacle} at {phase}",
+                dict(evidence, reason="swept_collision", phase=phase, side=side, link=link,
+                     obstacle=obstacle, clearance_mm=round(gap * 1000, 1),
+                     sample_fraction=float(fraction)),
+            )
+
+
+def sweep_with_body_branch(robot, side, end, base, transforms, diagnostics, solve, sweep):
+    """Keep the continuous IK branch unless its arm-body sweep is blocked."""
+    try:
+        return end, sweep(end)
+    except ReachabilityError as collision:
+        detail = collision.details or {}
+        if (detail.get("reason") != "swept_collision"
+                or not robot.profile.is_body_link(detail.get("obstacle"))
+                or detail.get("sample_fraction") == 0):
+            raise
+        # Follow the redundant direction of the spatial Jacobian at the
+        # Cartesian endpoint. Every re-solved branch needs a full sweep.
+        arm = robot.arm[side]
+        _, _, axes, pivots, tip, _ = robot._state_at(side, end, base, transforms)
+        jacobian = np.vstack((np.cross(axes, tip - pivots).T, np.asarray(axes).T))
+        direction = np.linalg.svd(jacobian)[2][-1]
+        for travel in (.45, -.45, .90, -.90, 1.35, -1.35):
+            candidate = end.copy()
+            quality = []
+            try:
+                candidate[arm] = solve(end[arm] + travel * direction, quality)
+                if np.max(np.abs(candidate[arm] - end[arm])) < np.deg2rad(2):
+                    continue
+                clearance = sweep(candidate)
+            except ReachabilityError:
+                robot.reach_failure = None
+                continue
+            diagnostics[-1] = quality[-1]
+            return candidate, clearance
+        raise

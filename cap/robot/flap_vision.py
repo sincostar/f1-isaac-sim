@@ -459,7 +459,7 @@ class VisualCarton:
                 rim - inward*(width/2 + OUTER_HINGE_INSET) + [0., 0., OUTER_HINGE_RISE]
                 if i < 2 else rim - inward*length/2)
 
-    def refresh_pose(self, *, open_pair=False, max_step_m=None):
+    def refresh_pose(self, *, open_pair=False, max_step_m=None, closed_lid=False):
         """Fit mounted depth to the walls, with an optional known motion budget."""
         clouds = self._views()
         walls = []
@@ -532,10 +532,26 @@ class VisualCarton:
                 self.center, self.yaw = position.tolist(), float(theta)
                 self._place_hinges()
                 accepted = True
+        if not accepted and closed_lid and not open_pair and "head" in clouds:
+            # After straightening, only the front wall may face the cameras.
+            # Recover the missing axis from both still-closed lid planes.
+            try:
+                model, position, theta = localize_se2(clouds["head"], self.table_z)
+            except LocalizationError:
+                pass
+            else:
+                distance = float(np.linalg.norm(position-center))
+                turn = float(np.degrees(theta-self.yaw))
+                residual = None
+                if (distance < max_step and abs(turn) < 25.
+                        and np.max(np.abs(np.asarray(model[:3])-self.dimensions)) < .012):
+                    self.center, self.yaw = position.tolist(), float(theta)
+                    self._place_hinges()
+                    accepted, source = True, "closed_lid"
         observation = dict(updated=accepted, center_xy_m=list(self.center),
                            yaw_deg=float(np.degrees(self.yaw)), delta_xy_mm=1000*distance,
                            delta_yaw_deg=turn, wall_points=len(xy), median_residual_mm=residual)
-        if low_carton or open_pair:
+        if low_carton or open_pair or closed_lid:
             observation["pose_source"] = source if accepted else None
         return observation
 

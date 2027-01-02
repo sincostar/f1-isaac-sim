@@ -3,6 +3,8 @@
 Keep the proven F1 arc generators in carton coordinates. Convert their goals,
 wrist frames and swept panel bounds together at the checked robot interface.
 """
+from itertools import chain
+
 import numpy as np
 from scipy.spatial.transform import Rotation
 
@@ -17,6 +19,7 @@ from .policy_f1 import (
     FLAPS,
     INNER_SWEEPS,
     LOW_LEFT_INNER_SWEEPS,
+    MIN_PRESSED_EDGE_DROP,
     RIGHT_CAVITY_SWEEPS,
     wrist_frame,
     blade_goal,
@@ -117,7 +120,15 @@ class LocalArms:
              if side == "lr" else world_goal(goal), ticks)
             for phase, side, goal, ticks in checkpoints
         ]
-        return self.robot.preflight_sequence(goals, world_panels, **options)
+        # The TCP can rise while a rolling wrist sweeps a claw down.
+        # Include both blades in tabletop clearance across every segment.
+        preflight = self.robot.preflight_sequence
+        if goals and goals[0][0] == "transfer.withdraw":
+            options.setdefault("table_z", self.frame.visual.table_z + .002)
+        elif opening_preflight := getattr(self.robot, "preflight_opening_sequence", None):
+            options.setdefault("table_z", self.frame.visual.table_z + .002)
+            preflight = opening_preflight
+        return preflight(goals, world_panels, **options)
 
 
 class StabilizedOpening(Opening):
@@ -162,7 +173,20 @@ class StabilizedOpening(Opening):
         pair = (self.moving_rim or reason == "reposition") and all(
             leaf in self.attempts.stable_angles for leaf in FLAPS[:2]
         )
-        observation = self.carton.visual.refresh_pose(open_pair=pair, max_step_m=max_step_m)
+        # With the outer pair open, a loaded wrist can hide the far wall.
+        # A seated stop only travels a few millimetres into the rim, even
+        # on a low box. Keep the last RGB-D fit on a larger wall jump.
+        if flap in FLAPS[2:] and self.braces:
+            if reason == "before_open":
+                limit = min(.25*self.carton.inner_depth, 2 * BOARD_THICKNESS)
+                max_step_m = limit if max_step_m is None else min(limit, max_step_m)
+            elif self.tall_carton:
+                limit = .25*self.carton.inner_depth
+                max_step_m = limit if max_step_m is None else min(limit, max_step_m)
+        observation = self.carton.visual.refresh_pose(
+            open_pair=pair, max_step_m=max_step_m,
+            closed_lid=reason == "reposition" and not self.attempts.manipulated,
+        )
         self.attempts.record(
             flap,
             side,
@@ -174,7 +198,7 @@ class StabilizedOpening(Opening):
         return observation
 
     def reposition_plan(self, start, end, panels, contact_z, standoff, roll, pitch=.20, station=0.,
-                        *, mid_cycle=False):
+                        *, mid_cycle=False, skewed=False, transit=None):
         """Build a paired approach, planar cradle stroke, and outboard retreat."""
         visual = self.carton.visual
         length, width, height = self.carton.dimensions
@@ -185,6 +209,13 @@ class StabilizedOpening(Opening):
             for panel in panels
         )
         radius = max(np.hypot(length, width) / 2, max(panel_radii, default=0.))
+        if (skewed or mid_cycle or visual.table_z + height - contact_z < .075
+                or (self.tall_carton and abs(start[2]) > np.deg2rad(8.5))):
+            # The far forearm passes obliquely over the front corner. Cover
+            # the full observed arc with short intervals so the empty space
+            # beyond the hinge is not filled by a single swept rectangle.
+            panels = [box for panel in panels
+                      for box in split_panel_interval(panel, max_step_deg=2.)]
 
         def obstacles(pose, padding):
             center = np.r_[pose[:2], 0.]
@@ -208,7 +239,51 @@ class StabilizedOpening(Opening):
                                         np.array([length / 2, BOARD_THICKNESS / 2, height / 2]))))
             return result
 
+        # The crossing, lowering and seating steps share one stationary
+        # carton. Build each set of bounds just once per candidate, and
+        # only when the planner reaches that part of the trajectory.
+        bounds = {}
+
+        def obstacles_at(index):
+            pose, padding = obstacle_sets[index]
+            key = (*pose, padding)
+            if key not in bounds:
+                bounds[key] = obstacles(pose, padding)
+            return bounds[key]
+
         prior = start
+        near = "l" if start[2] > 0. else "r"
+
+        def cradle_goal(side, sign, pose, phase, spacing):
+            # A skewed carton puts one wrist against its roll limit and
+            # sends the other elbow over the lid. Approach the near wall
+            # obliquely and turn the far wrist high outside the carton.
+            if side == near:
+                along, tilt, cant, gap = .045, .05, 76., .0505
+            elif side == "r":
+                along, tilt, cant, gap = .04, .22, 86., .040
+            else:
+                along, tilt, cant, gap = 0., .19, 90., .040
+            if phase in ("approach", "lift") and side != near:
+                wrist = wrist_frame(np.array([-sign, 0., .17]), FORWARD, sign*94.)
+                x, y = REPOSITION_CENTER_M
+                return blade_goal(side, "U", [x+sign*.347, y-.10, visual.table_z+.475], wrist)
+            if phase in ("approach", "lower", "release", "lift"):
+                spacing = gap
+            # Raise the cradle contact so link 5 clears the front lid on
+            # both sides during the turn, including the final pinch.
+            local = [sign*(length/2+spacing), along*width, contact_z + .040]
+            point = np.r_[pose[:2], 0.] + Rotation.from_euler("z", pose[2]).apply(local)
+            if phase == "lift":
+                # Reacquire the approach orientation outside the sidewall
+                # before returning to ready. A direct roll dips below the table.
+                tip, _, jaw = checkpoints[-1][2][side]
+                return tip + [sign*.10, .04, .105], checkpoints[0][2][side][1], jaw
+            if phase == "approach":
+                point += [sign*.08, 0., .13]
+            wrist = wrist_frame(np.array([-sign, 0., tilt]), FORWARD, sign*cant)
+            heading = pose[2] * (.72 if side == near else 1.)
+            return blade_goal(side, "U", point, Rotation.from_euler("z", heading) * wrist)
 
         def waypoint(phase, pose, spacing, lift, ticks, goals=None):
             nonlocal prior
@@ -217,18 +292,22 @@ class StabilizedOpening(Opening):
             if goals is None:
                 goals = {}
                 for side, sign in (("l", -1), ("r", 1)):
+                    if skewed:
+                        goals[side] = cradle_goal(side, sign, pose, phase, spacing)
+                        continue
                     wrist = wrist_frame(np.array([-sign, 0., pitch]), FORWARD, sign * roll)
                     point = [sign * (length / 2 + spacing), station * width, contact_z + lift]
                     goals[side] = blade_goal(side, "U", origin + rotation.apply(point), rotation * wrist)
             travel = np.linalg.norm(pose[:2] - prior[:2]) + radius * abs(pose[2] - prior[2])
             # Enclose the expected carton and flap sweep about the midpoint
             # of this planar segment, including the furthest flap corner.
-            obstacle_sets.append(obstacles((prior + pose) / 2, pad + travel / 2))
+            obstacle_sets.append(((prior + pose) / 2, pad + travel / 2))
             checkpoints.append(("reposition." + phase, "lr", goals, ticks))
             prior = pose
 
         rise = max(.085, visual.table_z + height + .075 - contact_z)
-        waypoint("approach", start, standoff, rise, 240)
+        if transit is None:
+            waypoint("approach", start, standoff, rise, 240)
         waypoint("lower", start, standoff, 0., 144)
         waypoint("seat", start, .004, 0., 88)
         waypoint("pinch", start, -.005, 0., 96)
@@ -238,14 +317,63 @@ class StabilizedOpening(Opening):
         for fraction in np.linspace(0., 1., stations + 1)[1:]:
             waypoint("slide", start + fraction * (end - start), -.005, 0., 24)
         waypoint("release", end, standoff, 0., 112)
-        waypoint("lift", end, standoff, rise, 144)
-        ready = {side: (*(self.reposition_ready[side] if mid_cycle else self.world_robot.pose(side)), 0.)
-                 for side in "lr"}
+        if transit is None:
+            waypoint("lift", end, standoff, rise, 144)
+        current = {side: (*self.world_robot.pose(side), 0.) for side in "lr"}
+        # After opening the outer leaves, the measured withdrawal pose is
+        # a useful return goal. The normal park can then use the new frame.
+        return_to_start = not mid_cycle or transit is not None
+        ready = (current if return_to_start
+                 else {side: (*self.reposition_ready[side], 0.) for side in "lr"})
         waypoint("park", end, standoff, rise, 240, goals=ready)
-        return self.world_robot.preflight_sequence(
-            checkpoints, obstacle_sets.__getitem__, table_z=visual.table_z + .002,
-            return_to_start=not mid_cycle,
-        )
+
+        if transit is not None:
+            def crossing(phase, parked, lowered, fractions):
+                # Spread the flange roll over the crossing while the hands
+                # are high. The forward bow keeps the elbows from folding
+                # back toward the torso on the way to the sidewalls.
+                steps = []
+                for fraction in fractions:
+                    goals = {}
+                    for side in "lr":
+                        p, wrist, jaw = parked[side]
+                        end_p, end_wrist, end_jaw = lowered[side]
+                        out, forward, up = transit
+                        bow = np.array([out if side == "r" else -out, forward, up])
+                        point = p + fraction * (end_p - p) + np.sin(np.pi * fraction) * bow
+                        rotation = (wrist.inv() * end_wrist).as_rotvec()
+                        goals[side] = (point, wrist * Rotation.from_rotvec(fraction * rotation),
+                                       jaw + fraction * (end_jaw - jaw))
+                    steps.append(("reposition." + phase, "lr", goals, 84))
+                return steps
+
+            fractions = np.linspace(0., 1., 7)[1:-1]
+            approach = crossing("approach", current, checkpoints[0][2], fractions)
+            lift = crossing("lift", ready, checkpoints[-2][2], fractions[::-1])
+            checkpoints = approach + checkpoints[:-1] + lift + checkpoints[-1:]
+            obstacle_sets = (
+                [obstacle_sets[0]] * len(approach) + obstacle_sets[:-1]
+                + [obstacle_sets[-1]] * (len(lift) + 1)
+            )
+        def checked():
+            return self.world_robot.preflight_sequence(
+                checkpoints, obstacles_at, table_z=visual.table_z + .002,
+                return_to_start=return_to_start,
+            )
+
+        try:
+            return checked()
+        except ReachabilityError as exc:
+            if transit is not None or skewed or (exc.details or {}).get("phase") not in (
+                    "reposition.approach", "reposition.park"):
+                raise
+        # Retain the checked outboard crossing for the upright posture.
+        for index in (0, -2):
+            phase, arms, goals, ticks = checkpoints[index]
+            outside = {s: (p + [.10 if s == "r" else -.10, -.10, .10], r, jaw)
+                       for s, (p, r, jaw) in goals.items()}
+            checkpoints[index] = phase, arms, outside, ticks
+        return checked()
 
     def reposition_carton(self, *, mid_cycle=False):
         if mid_cycle and self.reposition_stuck:
@@ -273,7 +401,19 @@ class StabilizedOpening(Opening):
             # The compact opening sequence can tolerate the turn produced
             # by its outer leaves on cartons that start in the work area.
             trigger_xy = .032
-            trigger_yaw = 9. if self.repositioned or not self.short_panel else 12.
+            trigger_yaw = 9. if not self.short_panel else 12.
+            if self.carton.dimensions[0] - 2 * self.carton.inner_depth < .020:
+                trigger_yaw = 8.5
+            elif not self.tall_carton and not self.short_panel:
+                # The shallow pickup tracks the exposed seam in the local
+                # frame. Budget the turn at the ends of that seam, so a
+                # small rear-release twist need not move an open carton.
+                span, _ = self.carton.panel_dimensions(flap)
+                trigger_yaw = min(12., np.degrees(trigger_xy / span))
+            if self.repositioned:
+                # Correct motion from the outer sweeps before a shallow
+                # inner probe depends on the location of the free edge.
+                trigger_xy, trigger_yaw = .015, 5.
         if (np.linalg.norm(before[:2] - target[:2]) <= trigger_xy
                 and abs(before[2] - target[2]) <= np.deg2rad(trigger_yaw)):
             if not mid_cycle:
@@ -304,26 +444,54 @@ class StabilizedOpening(Opening):
             scale = .4 if not mid_cycle and pass_index == 1 and dist < .037 else 1.
             rejection = None
             panels = self.panels()
-            for length_scale, z_offset, standoff, roll, pitch, station in (
-                (scale, 0., .047, 94., .17, 0.),
-                (scale, .012, .037, 94., .17, 0.),
-                (scale, .006, .038, 96., .14, .075),
-                (scale, .002, .036, 90., .14, .075),
-                (scale, -.002, .035, 94., .13, -.075),
-                (scale * .5, .004, .038, 94., .14, 0.),
-            ):
+            skewed = self.tall_carton and abs(before[2]) > np.deg2rad(8.5)
+            cradle_variants = (
+                (scale, .024, .047, 94., .17, 0., (0., .045, .035)),
+                (scale, .036, .047, 76., .08, 0., (.035, .035, .020)),
+                (scale, .032, .047, 85., .12, 0., (.065, .065, .045)),
+                (scale, .040, .055, 90., 0., 0., (-.035, .065, .040)),
+                (scale, 0., .047, 94., .08, 0., (0., .135, -.020)),
+            )
+            if height - (contact - visual.table_z) < .075:
+                # Preserve space between the blades and the compact lid.
+                cradle_variants = (
+                    (scale, 0., .047, 94., .08, 0., (0., .045, .035)),
+                    (scale, -.006, .047, 94., .05, 0., (0., .045, .035)),
+                    (scale, 0., .047, 94., .08, 0., (0., .135, -.020)),
+                    (scale, -.010, .047, 94., 0., 0., (0., .135, -.020)),
+                    (scale, .007, .047, 85., .08, 0., (.035, .065, .035)),
+                    (scale * .5, .003, .047, 76., .08, 0., (.035, .065, .035)),
+                    *cradle_variants,
+                )
+            if skewed:
+                # On the tall lid keep the forearms forward of the
+                # raised hinges and lift the housing at the sidewalls.
+                cradle_variants += ((scale, .046, .047, 75., 0., -.12, (0., .135, -.020)),)
+            variants = (
+                *cradle_variants,
+                (scale, 0., .047, 94., .17, 0., None),
+                (scale, .012, .037, 94., .17, 0., None),
+                (scale, .006, .038, 96., .14, .075, None),
+                (scale, .002, .036, 90., .14, .075, None),
+                (scale, -.002, .035, 94., .13, -.075, None),
+                (scale * .5, .024, .047, 94., .17, 0., (0., .045, .035)),
+            )
+            if skewed:
+                variants += ((scale, 0., .047, 94., .17, 0., None),)
+            for index, (length_scale, z_offset, standoff, roll, pitch, station, transit) in enumerate(variants):
                 end = before + length_scale * correction
                 try:
                     plan, quality = self.reposition_plan(
                         before, end, panels, contact + z_offset, standoff, roll, pitch, station,
-                        mid_cycle=mid_cycle,
+                        mid_cycle=mid_cycle, skewed=skewed and index == len(variants)-1, transit=transit,
                     )
                 except ReachabilityError as exc:
                     rejection = exc.details or {"message": str(exc)}
                     continue
                 break
             else:
-                record("unreachable", before, before, pass_index=pass_index, rejected_goal=rejection)
+                record("unreachable", before, before, pass_index=pass_index, rejected_goal=rejection,
+                       panel_angles_deg={panel["name"]: panel["angle"] for panel in panels})
                 return
 
             pinch_end = next(i + 1 for i, step in enumerate(plan) if step[0] == "reposition.pinch")
@@ -337,19 +505,34 @@ class StabilizedOpening(Opening):
             self.robot.execute_planned(plan[release:])
             self.robot.wait(72, "reposition.settle")
             observation = self.retrack(flap, "lr", "reposition", max_step_m=.12)
+            if mid_cycle:
+                # With both lids open, one depth frame can lose a wall
+                # behind the returning wrist. Hold still and require the
+                # same full pose fit before either hand can brace again.
+                for _ in range(3):
+                    if observation["updated"]:
+                        break
+                    self.robot.wait(24, "reposition.observe")
+                    observation = self.retrack(flap, "lr", "reposition", max_step_m=.12)
             after = pose()
             fields = dict(pass_index=pass_index, target=error(end),
                           min_preflight_clearance_mm=1000 * quality[3])
             if not observation["updated"]:
                 record("unverified", before, after, **fields)
-                return
+                # The previous frame is unsafe for a brace after a slide.
+                return False
             if (np.linalg.norm(after[:2] - before[:2]) < .003
                     and abs(after[2] - before[2]) < np.deg2rad(1.)):
                 self.reposition_stuck = pass_index == 1 and not mid_cycle
                 record("unchanged", before, after, **fields)
                 return
             self.initial_frame = self.carton.origin, visual.yaw
-            self.ready = {side: self.robot.pose(side) for side in "lr"}
+            if mid_cycle:
+                inv = self.carton.rotation.inv()
+                self.ready = {side: (inv.apply(p - self.carton.origin), inv * wrist)
+                              for side, (p, wrist) in self.reposition_ready.items()}
+            else:
+                self.ready = {side: self.robot.pose(side) for side in "lr"}
             self.repositioned = True
             record("moved", before, after, **fields)
 
@@ -388,11 +571,10 @@ class StabilizedOpening(Opening):
         sign = 1. if side == "r" else -1.
         rim = self.carton.visual.table_z + height
         front = flap == FLAPS[0]
-        # A rear sweep from the left turns the box clockwise. React on
-        # the rear half of the right wall so the stop opposes that turn.
+        # A rear stop opposes the sweep's turn about the carton center.
         stations = (-.44, -.30, -.20) if front else (.65, .44, .20, -.65, -.44, -.20)
         for station in stations:
-            x, y = sign * length/2, sign * station*width/2
+            x, y = sign * length/2, station*width/2
             for depth in (.019, .026, .013):
                 for roll in (78., 65., 90.):
                     pitch = .14 if front else 0.
@@ -412,10 +594,20 @@ class StabilizedOpening(Opening):
         length, width, height = self.carton.dimensions
         # With a skewed rim the top stop can trap the opposite inner
         # leaf against the housing as the carton turns during opening.
-        rim_skew = abs(np.sin(self.initial_frame[1]))*width/2
+        # A repeated rear pickup can rotate an initially square carton.
+        # Keep the housing outside if either observed rim is skewed.
+        rim_skew = max(abs(np.sin(yaw)) for yaw in (self.initial_frame[1], self.carton.visual.yaw))*width/2
+        # A sidewall stop only resists outward motion. On wide boxes
+        # a shallow left pickup pulls the box away from that stop. Try
+        # the checked downward rim load first to maintain table friction.
+        wide_inner = i == 2 and not self.tall_carton and not self.short_panel
+        if self.tall_carton and i == 1 and self.repositioned:
+            yield from self.sidewall_routes(flap, side)
         if not self.tall_carton and side == "r" and (
-                i == 1 or (i == 2 and rim_skew > BOARD_THICKNESS)
-                or (i in (0, 2) and self.repositioned and width < .28)):
+                i == 1 or (i == 2 and not wide_inner and rim_skew > BOARD_THICKNESS)
+                or (i == 0 and (self.repositioned or self.reposition_stuck) and width < .28)
+                or (i == 2 and width < .28 and (
+                    self.reposition_stuck or self.repositioned and self.short_panel))):
             yield from self.sidewall_routes(flap, side)
         sign = 1 if side == "l" else -1
         rim = self.carton.visual.table_z + height
@@ -431,6 +623,11 @@ class StabilizedOpening(Opening):
                 (-0.275 * length, front, (0.03948, 2.37185, 0.67866)),
                 (-0.150 * length, front, (0.12140, 2.18834, -0.00866)),
             )
+            if rim > 1.0 and not self.repositioned:
+                # Seat farther forward on the same rim when the higher
+                # work surface brings the two wrist housings close together.
+                wrist = anchors[0][2]
+                anchors = ((left, -.15 * width, wrist), (left, -.10 * width, wrist), *anchors)
             for x, y, vector in anchors:
                 wrist = Rotation.from_rotvec(vector)
                 route = [
@@ -455,19 +652,38 @@ class StabilizedOpening(Opening):
         load = (-0.003, -.002 if self.moving_rim else -.0006, -0.0012)[i]
         # Separate the brace pads at the rear. This keeps the housing
         # clear of the inner hinge as the moving box loads the lower pad.
-        jaw = .014 if self.moving_rim and i == 1 else 0.
+        jaw = .024 if self.moving_rim and i == 1 else 0.
         if not self.tall_carton:
-            jaw = (.012, .014, .020)[i]
+            # Raise the housing above the depressed hinge while retaining
+            # the calibrated D-pad contact at the same rim point.
+            jaw = (.012, .014, .0265 if wide_inner else .020)[i]
             load = (-.008, -.006, -.009)[i]
+            if i == 0 and abs(self.carton.visual.yaw) > np.deg2rad(4.):
+                # Leave more height below the housing when the short
+                # carton turns under the stop. Keep the D pad on the rim.
+                jaw = .024 if self.reposition_stuck else .020
             if i == 1:
                 stations = (-.076, -.090, -.101)
             if i == 2:
                 stations = (.020, -.010, .055)
+        rolls = (-65., -72., -56., -78.) if side == "r" else (-75., -65., -56.)
+        if wide_inner and self.repositioned and width >= .28:
+            # Keep the housing up as the loaded panel springs back.
+            rolls = (-56., -65., -72., -78.)
         for station in stations:
             y = station * (width / 0.300)
-            for roll in (-65.0, -72.0, -56.0, -78.0) if side == "r" else (-75.0, -65.0, -56.0):
+            for roll in rolls:
                 wrist = wrist_frame(np.array([sign, 0.0, 0.0]), FORWARD, sign * roll)
                 inset = .007 if not self.tall_carton and i == 2 else .0015
+                if wide_inner and self.repositioned:
+                    # Load the outer edge of the rim so the housing clears
+                    # the opposing inner flap as the stop retracts.
+                    inset = .002
+                elif wide_inner and rim_skew > BOARD_THICKNESS:
+                    # The shallow pickup pulls away from the stop. Stay
+                    # on the inner half of the rim while giving the base
+                    # room for the hinge to rotate under the loaded pad.
+                    inset = .75 * BOARD_THICKNESS
                 point = np.array([-sign * (length / 2 - inset), y, surface])
 
                 def pad(h):
@@ -485,6 +701,8 @@ class StabilizedOpening(Opening):
                     )
                 ]
                 yield (y, roll), route, None
+        if wide_inner and side == "r" and rim_skew > BOARD_THICKNESS:
+            yield from self.sidewall_routes(flap, side)
 
     def stabilize_for(self, flap, brace_side):
         side = brace_side
@@ -569,7 +787,8 @@ class StabilizedOpening(Opening):
                 # the same measured interval more finely at the brace.
                 fine = not self.tall_carton and (
                     (flap == FLAPS[1] and panel["name"] == FLAPS[2])
-                    or (flap == FLAPS[0] and panel["name"] == FLAPS[3]))
+                    or (flap == FLAPS[0] and panel["name"] == FLAPS[3])
+                    or (flap == FLAPS[1] and side == "r" and panel["name"] == FLAPS[3]))
                 boxes.extend(split_panel_interval(panel, max_step_deg=.2 if fine else 1.))
             plan, _ = self.select(flap, side, routes(), boxes)
         if plan is None and not self.tall_carton and flap in FLAPS[1:3]:
@@ -603,10 +822,17 @@ class StabilizedOpening(Opening):
         tried = self.tried_outer_routes.setdefault((side, flap), set())
 
         def choices(before):
+            if (tried and side == "l" and flap == FLAPS[1] and self.repositioned
+                    and self.carton.dimensions[1] >= .28):
+                # A rebounding wide leaf needs more pad overlap on the
+                # next attempt. Use the checked rolled pickup at its edge.
+                for config in COMPACT_REAR_LEFT_SWEEPS:
+                    if config not in tried:
+                        yield self.deep_outer_route(side, flap, before-3., config)
             if self.moving_rim and flap == FLAPS[1]:
                 # Enter with the shallow blade, then increase overlap as
                 # the rear edge moves away from the right wrist.
-                for bite in (.013, .011, .009):
+                for bite in (.013, .011, .009, .008, .007):
                     config = (-.24, .08, -68., bite)
                     if config not in tried:
                         yield self.outer_route(side, flap, before-3., config)
@@ -635,6 +861,12 @@ class StabilizedOpening(Opening):
 
         def plan_entry(before):
             panels = self.panels()
+            if self.tall_carton and self.moving_rim and flap == FLAPS[1]:
+                # Bound the entire observed inner-lid interval in small
+                # sectors where the rolled housing passes its upper edge.
+                split_leaves = (FLAPS[0], FLAPS[3]) if self.repositioned else (FLAPS[3],)
+                panels = [box for p in panels for box in (
+                    split_panel_interval(p, max_step_deg=1.) if p["name"] in split_leaves else [p])]
             plan, config = self.select(flap, side, choices(before), panels)
             if plan is None and tried:
                 # The wrist may still be outside and below the rear edge
@@ -670,11 +902,17 @@ class StabilizedOpening(Opening):
                 return False
             if side == "l":
                 _, sweep, bounds = self.outer_route(side, flap, before-3., config)
-                angle = self.follow_sweep(side, flap, plan[split:], bounds[split:])
+                wide_repositioned = self.repositioned and self.carton.dimensions[1] >= .28
+                # Keep the base loaded on the table while the opposite
+                # stop withdraws. Stop the sweep once the leaf clears the crest.
+                angle = self.follow_sweep(
+                    side, flap, plan[split:], bounds[split:],
+                    release_angle=160. if wide_repositioned else None,
+                )
                 if angle is not None and angle >= 145.:
                     if self.release(side, flap, sweep, bounds):
                         return True
-                    if self.retry:
+                    if self.retry and not wide_repositioned:
                         tried.discard(config)
                     return False
                 if angle is not None and self.withdraw(side, flap):
@@ -748,13 +986,22 @@ class StabilizedOpening(Opening):
                 if band[flap][1] < 103.:
                     continue
                 angle = self.carton.angle(flap)
-                if angle is not None and angle >= 148.:
+                if angle is not None and angle >= (152. if len(config) == 4 else 148.):
                     break
                 if angle is not None and angle < band[flap][0] + 3.:
                     if oblique and angle >= 78. and self.finish_braced_sweep(side, flap, route, bounds):
                         return self.release(side, flap, route, bounds)
                     self.retry_outer(side, flap)
                     return False
+        elif side == "r" and flap == FLAPS[1] and self.tall_carton:
+            # The rolled housing descends toward the inner lid at the end
+            # of the arc. Stop once vision confirms the crest is clear.
+            self.robot.execute_planned(plan[split:-3])
+            for step in plan[-3:]:
+                angle = self.carton.angle(flap)
+                if angle is not None and angle >= 153.:
+                    break
+                self.robot.execute_planned([step])
         else:
             self.robot.execute_planned(plan[split:])
         angle = self.carton.angle(flap)
@@ -915,7 +1162,17 @@ class StabilizedOpening(Opening):
                     if not self.short_panel:
                         for radius in (.72, .80):
                             cfg = (-.29, -.10, -63., .004, radius, -72.)
-                            yield self.outer_route(side, flap, start_angle, cfg)
+                            _, route, bands = self.outer_route(side, flap, start_angle, cfg)
+                            yield cfg, route, bands
+                            if self.repositioned:
+                                # A returning rear leaf can turn the carton
+                                # far enough to saturate joint 6 at approach
+                                # height. Finish rolling on descent, before
+                                # insertion, and keep the same loaded arc.
+                                phase, (point, wrist, jaw), ticks = route[0]
+                                tilted = Rotation.from_euler("x", 10., degrees=True) * wrist
+                                align = phase, (point, tilted, jaw), ticks
+                                yield cfg, [align, *route[1:]], bands
                     # Keep the wrist outside the rear leaf near vertical.
                     # A shallow bite at entry extends along the edge only
                     # after the carton has started to open.
@@ -924,10 +1181,12 @@ class StabilizedOpening(Opening):
                         yield self.outer_route(side, flap, start_angle, config)
                     for config in COMPACT_REAR_LEFT_SWEEPS:
                         yield self.deep_outer_route(side, flap, start_angle, config)
-                for roll in (-94., -83., -104.):
-                    for bite in (.004, .003):
-                        cfg = (-.29, -.10, -63., bite, .72, roll)
-                        yield self.outer_route(side, flap, start_angle, cfg)
+                variants = [(-.29, -.10, -63., bite, .72, roll)
+                            for roll in (-94., -83., -104.) for bite in (.004, .003)]
+                if flap == FLAPS[0] and self.repositioned:
+                    variants.sort(key=lambda config: config[3], reverse=True)
+                for config in variants:
+                    yield self.outer_route(side, flap, start_angle, config)
             else:
                 for bite in (.007, .006, .0085):
                     yield self.outer_route(side, flap, start_angle, (-.24, .08, -68., bite))
@@ -984,6 +1243,10 @@ class StabilizedOpening(Opening):
                     turn = self.brace_frames.get("r", self.initial_frame)[1] - self.carton.visual.yaw
                     overlap += np.clip(turn*depth, 0., .0025)*np.interp(
                         angle, (36., 73., 99., 128.), (0., 1., 1., 0.))
+                    if self.repositioned and "r" in self.sidewall_braces:
+                        # The stop allows a little lateral travel. Seat
+                        # the pad before the wrist turns through vertical.
+                        overlap += .002 * np.interp(angle, (25., 45., 80., 110.), (0., 1., 1., 0.))
                 attitude = wrist_frame(np.array([1., yaw, pitch+.22*blend]), FORWARD,
                                        roll+(config[5]-roll)*blend)
                 corner += .020*blend
@@ -1001,6 +1264,19 @@ class StabilizedOpening(Opening):
                 seat = np.interp(angle, (34., 58., 84., 112.), (0., 1., 1., 0.))
                 crest = np.interp(angle, (106., 130., 145.), (0., 1., .45))
                 point += narrow*(seat*np.array([.006, .011, .008]) + crest*np.array([.004, .014, .010]))
+            if side == "l" and flap == FLAPS[0] and gap >= .020:
+                # Turn around the contact edge as the panel rises, keeping
+                # the elbow outboard of the head with the rolled mount.
+                turn = np.interp(angle, (38., 91.), (0., -24. if self.tall_carton else -18.))
+                attitude = Rotation.from_euler("z", turn, degrees=True) * attitude
+            if side == "l" and flap == FLAPS[1] and gap >= .020 and not self.tall_carton:
+                # Roll around the contact point through vertical to keep
+                # joint six inside its command range on the wide rear leaf.
+                roll_angle = np.interp(angle, (38., 91.), (0., 22.))
+                attitude = Rotation.from_euler("x", roll_angle, degrees=True) * attitude
+                # Keep the distal edge seated when the rolled pad starts
+                # descending behind the hinge on the wide rear panel.
+                point += np.interp(angle, (90., 126., 163.), (0., .008, .010)) * along
             return blade_goal(side, "U", point, attitude, offset=(0.0004, -sign * 0.004, corner))
 
         entry = max(5.0, start_angle - 1.6)
@@ -1023,9 +1299,22 @@ class StabilizedOpening(Opening):
             route.append((flap + (".probe" if a < 46 else ".sweep"), goal(a), ticks))
             intervals.append({flap: (max(0.0, prev - 13.0), min(180.0, a + 18.0))})
             prev = a
+        # A rolling wrist on a shallow side-braced front leaf carries
+        # the edge ahead of the commanded angle. Leave one step of travel
+        # before the hard stop and use the measured release test.
+        if (short_front and self.repositioned and "r" in self.sidewall_braces
+                and not self.short_panel):
+            route.pop()
+            intervals.pop()
         if side == "r" and roll >= -60.0:
             route.pop()
             intervals.pop()
+        if side == "r" and flap == FLAPS[1] and self.tall_carton and self.moving_rim:
+            # Lift clear of the loaded rim before turning the housing.
+            tip, attitude = self.robot.pose(side)
+            stage = (tip + [.040, 0., .075], attitude, self.current_jaw(side))
+            route.insert(0, (flap + ".stage", stage, 110))
+            intervals.insert(0, {})
         return config, route, intervals
 
     def recatch_front(self, side, flap, observed):
@@ -1074,6 +1363,8 @@ class StabilizedOpening(Opening):
     def use_oblique_entry(self):
         # A missed shallow probe can drag a side-braced carton away.
         # Change the approach instead of repeating that lateral load.
+        if self.repositioned and not self.tall_carton:
+            return True
         return self.short_panel or ("r" in self.sidewall_braces and bool(self.tried_inner_routes))
 
     def left_inner_route(self, flap, before, vec, y, bite=0., *, dip=0., edge=0., seat=False):
@@ -1111,6 +1402,10 @@ class StabilizedOpening(Opening):
                     # A light carton slips away from the pad as the wrist rolls.
                     # Keep the pad under the leaf and reduce lateral loading.
                     tuck = np.interp(j, [6, 7, 8, 10, 12], [0., .003, .009, .009, 0.])
+                    if span >= .14:
+                        # Give the housing room above a longer leaf while
+                        # retaining the bite through the vertical part.
+                        tuck -= np.interp(j, [6, 7, 8, 10], [0., .001, .001, 0.])
                     point -= tuck * np.array([np.cos(ang), 0., np.sin(ang)])
                     ticks = max(ticks, 105)
                 elif self.moving_rim:
@@ -1139,6 +1434,15 @@ class StabilizedOpening(Opening):
                 point[0] = lip + depth*(np.cos(a)-1.) + (.007, -.003, -.005, -.007)[j-2]
                 point[1] = y*span
                 point[2] = self.carton.hinge_position(flap)[2] + depth*np.sin(a) - (.008, .007, .004, .003)[j-2]
+            if self.repositioned and not self.tall_carton and span < .14:
+                # The rim stop can slide the carton away during descent.
+                # Pitch about the blade corner to keep the housing clear
+                # while seating deeper, then lift with the moving edge.
+                tilt = np.interp(j, (1, 3, 5, 7), (0., 4., 4., 0.))
+                wr = Rotation.from_euler("y", tilt, degrees=True) * wr
+                if 3 <= j <= 5:
+                    point[0] -= BOARD_THICKNESS / 2
+                point += np.interp(j, (5, 6, 8, 11), (0., 1., 1., 0.)) * np.array([-.0015, 0., .003])
             route[j] = (
                 name,
                 blade_goal(side, "U", point, wr, jaw, offset=(0.0, 0.0, 0.027)),
@@ -1164,14 +1468,27 @@ class StabilizedOpening(Opening):
             if len(base) >= 10:
                 starts.append(float(np.percentile(base, 2)))
         delta = float(np.median(ends)) if ends else 0.
-        reliable = len(ends) >= 6 and np.median(abs(np.array(ends)-delta)) < .006 and abs(delta)<.018
+        scatter = np.median(abs(np.array(ends)-delta)) if ends else np.inf
+        reliable = len(ends) >= 6 and scatter < BOARD_THICKNESS and abs(delta) < .018
+        # Glare can truncate the inner surface well before its true edge.
+        # If the hinge is well resolved, weight a partial lip by its
+        # coverage. Never use a sparse lip alone to move the frame.
+        hinge_offset = np.median(starts) if starts else 0.
+        anchored = (self.repositioned and len(starts) >= 9 and abs(hinge_offset) < BOARD_THICKNESS
+                    and np.median(abs(np.array(starts)-hinge_offset)) < .002
+                    and delta < 0. and ((len(ends) >= 9 and scatter < BOARD_THICKNESS)
+                                        or (len(ends) >= 3 and scatter < .002)))
         self.attempts.record(flap, "l", "edge", "measured" if reliable else "uncertain",
                              offset_m=delta, strips_m=ends, hinge_m=starts)
-        if reliable and len(starts) >= 6:
+        if (reliable or anchored) and len(starts) >= 6:
             # Combine the two ends of the same surface to suppress silhouette
             # erosion. Move the panel bounds and both wrists' frame together.
-            dx = (np.median(starts)+delta)/2
-            if abs(dx) < .015 and abs(np.median(starts)-delta) < .018:
+            weight = .5 if reliable else min(.5, len(ends) / len(starts))
+            # A foreshortened or occluded lip can end several pixels
+            # short. Limit its influence on the well observed hinge.
+            dx = hinge_offset + np.clip(weight * (delta - hinge_offset),
+                                        -BOARD_THICKNESS, BOARD_THICKNESS)
+            if abs(dx) < .015:
                 visual = self.carton.visual
                 visual.center = (self.carton.origin + self.carton.rotation.apply([dx, 0., 0.]))[:2].tolist()
                 visual._place_hinges()
@@ -1191,6 +1508,9 @@ class StabilizedOpening(Opening):
 
         def entries(stations):
             for rotation, dip, slide in (
+                # Keep the U corner seated but pitch the housing away
+                # from the low lid as the blade starts lifting.
+                ((.033, -.074, .021), .0094, .0066),
                 ((.045, -.126, .025), .0122, .0076),
                 ((.033, -.114, .021), .0094, .0066),
                 ((.066, -.066, .086), .0099, .0052),
@@ -1266,7 +1586,7 @@ class StabilizedOpening(Opening):
                 return False
             configs = RIGHT_CAVITY_SWEEPS[1:] + RIGHT_CAVITY_SWEEPS[:1]
             def low_routes():
-                for config in (RIGHT_CAVITY_SWEEPS[1], RIGHT_CAVITY_SWEEPS[0]):
+                for config in (RIGHT_CAVITY_SWEEPS[:2] if not self.short_panel else RIGHT_CAVITY_SWEEPS[1::-1]):
                     lift = .005 if self.short_panel else 0.
                     for inset in (.006, .005, .007):
                         _, arc, bands = self.articulated_inner_route(
@@ -1280,10 +1600,23 @@ class StabilizedOpening(Opening):
                                 weight = np.interp(bands[i][flap][1], (64., 94.), (1., 0.))
                                 tilted = Rotation.from_euler("y", -.20*weight)*wr
                                 arc[i] = name, (p+wr.apply(offset)-tilted.apply(offset), tilted, jaw), ticks
-                        for dy in (-.032, 0., -.046):
+                        for dy in (-.032, 0., -.046) if self.short_panel else (0., -.032, -.046):
                             shifted = [(name, (p+dy*FORWARD, wr, jaw), max(ticks, 84))
                                        for name, (p, wr, jaw), ticks in arc]
                             yield (config, inset, dy, "inset"), shifted, bands
+                            if not self.short_panel:
+                                # At full extension, rotate the housing away
+                                # from the lid about the seated U-pad corner.
+                                # End at the 151-degree waypoint, as below.
+                                offset = blade_offset(side, "U", config[7]) + [0., 0., config[6]]
+                                turned = []
+                                for (name, (p, wr, jaw), ticks), band in zip(shifted[:-1], bands):
+                                    angle = band[flap][1]-10.
+                                    pitch = np.interp(angle, (104., 132., 151.), (0., -5., -10.))
+                                    tilt = Rotation.from_euler("y", pitch, degrees=True)*wr
+                                    tip = p+wr.apply(offset)-tilt.apply(offset)
+                                    turned.append((name, (tip, tilt, jaw), ticks))
+                                yield (config, inset, dy, "inset", 151), turned, bands[:-1]
                 for config in configs:
                     _, route, bounds = self.articulated_inner_route(side, flap, config, before)
                     route = [(name, goal, 128 if ticks == 50 else ticks) for name, goal, ticks in route]
@@ -1314,6 +1647,9 @@ class StabilizedOpening(Opening):
                 if (flap, config) in self.tried_inner_routes:
                     continue
                 panels = self.panels()
+                if not self.short_panel:
+                    panels = [box for p in panels for box in (
+                        split_panel_interval(p, max_step_deg=1.) if p["name"] in FLAPS[:2] else [p])]
                 candidate = [(config, route, bounds)]
                 plan, _ = self.select(flap, side, candidate, panels)
                 if plan is None and "inset" in config:
@@ -1337,7 +1673,9 @@ class StabilizedOpening(Opening):
         # front leaf caused too little motion to set moving_rim.
         mobile = self.moving_rim or self.repositioned
         target_split = flap if mobile or not self.tall_carton or self.reposition_stuck else None
-        seat_left = side == "l" and self.tall_carton and self.repositioned
+        # The front opening can also displace an initially centred box.
+        # Seat under the lip before rolling in either mobile case.
+        seat_left = side == "l" and self.tall_carton and mobile
         retry_left = seat_left and any(leaf == flap for leaf, _ in self.tried_inner_routes)
         edge = self.left_edge_offset() if retry_left else 0.
         panels = self.panels()
@@ -1346,6 +1684,33 @@ class StabilizedOpening(Opening):
             # filling the space between the open front flap and link 5.
             panels = [box for panel in panels for box in (
                 split_panel_interval(panel, max_step_deg=1.) if panel["name"] in FLAPS[:2] else [panel])]
+
+        def outboard_right_routes():
+            # With the carton already in the work area, the wrist starts
+            # higher than after a two-handed reposition. Turn outboard first
+            # and enter slightly nearer the front of the measured cavity.
+            entry_panels = [box for panel in panels for box in (
+                split_panel_interval(panel, max_step_deg=1.) if panel["name"] in FLAPS[:2] else [panel])]
+            tip, measured = self.robot.pose(side)
+            for shift, offset in ((-.014, (.040, .075, .010)),
+                                  (-.014, (.065, .075, -.025)),
+                                  (-.014, (.085, .065, -.015)),
+                                  (0., (.040, .075, .010)),
+                                  (-.018, (.040, .075, .010)),
+                                  (-.022, (.040, .075, .010)),
+                                  (-.028, (.040, .075, .010)),
+                                  (.015, (.040, .075, .010))):
+                label = ("outboard_entry", shift, offset)
+                _, route, bands = self.articulated_inner_route(
+                    side, flap, RIGHT_CAVITY_SWEEPS[0], before, sweep_inset=.005, probe_bite=.005)
+                route = [(name, (p + shift * FORWARD, wrist, jaw), ticks)
+                         for name, (p, wrist, jaw), ticks in route]
+                phase, (point, wrist, jaw), ticks = route[0]
+                turn = Rotation.from_rotvec(-.25 * (wrist * measured.inv()).as_rotvec()) * measured
+                drop = np.clip(point[2] - route[1][1][0][2] - .012, 0., .045)
+                route[0] = phase, (point - drop * UP, wrist, jaw), ticks
+                route.insert(0, (flap + ".align.outboard", (tip + offset, turn, self.current_jaw(side)), 192))
+                yield label, route, [bands[0], *bands], entry_panels
 
         def routes():
             if side == "l":
@@ -1369,7 +1734,10 @@ class StabilizedOpening(Opening):
                     attitudes = ((-.30, -.235, 14.), (-.30, -.235, 16.), (-.34, -.20, 16.))
                     for pitch, yaw, roll in (reversed(attitudes) if short else attitudes):
                         vec = tuple(wrist_frame(np.array([-1., yaw, pitch]), FORWARD, roll).as_rotvec())
-                        for y in ((.30, .36, .40, .48, .54) if short else (.54, .48, .62, .40, .30)):
+                        stations = (.30, .36, .40, .48, .54) if short else (.54, .48, .62, .40, .30)
+                        if self.repositioned and self.carton.dimensions[1] < .28:
+                            stations = (.48, .40, .54, .36, .30)
+                        for y in stations:
                             route, bounds = self.left_inner_route(flap, before, vec, y, .005)
                             yield (vec, y, .005), route, bounds
                 wrists = LEFT_INNER_ENTRY_WRISTS
@@ -1397,10 +1765,22 @@ class StabilizedOpening(Opening):
                                        for name, (p, wr, jaw), ticks in path]
                                 yield (config, inset, shift), arc, bands
                                 yield (config, inset, shift, 151), arc[:-1], bands[:-1]
-                for dy in (0.0, 0.012, 0.023, -0.012, -0.028, 0.034):
-                    config = RIGHT_CAVITY_SWEEPS[1]
+                for config, dy in ((config, dy) for config in reversed(RIGHT_CAVITY_SWEEPS[:2])
+                                   for dy in (0.0, 0.012, 0.023, -0.012, -0.028, 0.034)):
                     route, bounds = self.right_inner_route(
                         flap, before, config, dy, bite=.008 if mobile else 0.)
+                    if self.tall_carton and not mobile:
+                        # Keep the pad inside the free edge as the wrist rolls
+                        # over vertical. Preserve the measured entry and exit.
+                        for inset in (.012, .008):
+                            tucked = []
+                            for (name, (p, wr, jaw), ticks), band in zip(route, bounds):
+                                angle = band[flap][1] - 10.
+                                a = np.deg2rad(angle)
+                                radial = np.array([-np.cos(a), 0., np.sin(a)])
+                                depth = inset * np.interp(angle, (43., 75., 113., 151.), (0., 1., 1., 0.))
+                                tucked.append((name, (p - depth*radial, wr, jaw), ticks))
+                            yield (config, dy, inset, 151), tucked[:-1], bounds[:-1]
                     # The 151 degree checkpoint is already beyond the retention
                     # threshold. Allow it as a checked endpoint at the reach limit.
                     yield (config, dy), route, bounds
@@ -1416,11 +1796,39 @@ class StabilizedOpening(Opening):
                             yield (config, dy, shift), tail, bounds
                             yield (config, dy, shift, 151), tail[:-1], bounds[:-1]
 
-        for label, route, bounds in routes():
+        candidates = ((label, route, bounds, panels) for label, route, bounds in routes())
+        if side == "r" and self.tall_carton and not self.repositioned:
+            candidates = chain(outboard_right_routes(), candidates)
+        for label, route, bounds, route_panels in candidates:
             if (flap, label) in self.tried_inner_routes:
                 continue
-            plan, _ = self.select(flap, side, [(label, route, bounds)], panels,
-                                  split_panel=target_split)
+            rejections = []
+            split_panel = flap if label[0] == "outboard_entry" else target_split
+            plan, _ = self.select(flap, side, [(label, route, bounds)], route_panels,
+                                  split_panel=split_panel, rejections=rejections)
+            if (plan is None and side == "r" and route[0][0].endswith(".align")
+                    and any(d.get("phase") == route[0][0] and d.get("obstacle") in ("Head_link", "body_link_5")
+                            for d in rejections)):
+                # Start the wrist turn outboard in the opposite direction to
+                # the direct solution. This brings the elbow around the head
+                # before the arm crosses into the cavity.
+                tip, measured = self.robot.pose(side)
+                phase, (point, wrist, jaw), ticks = route[0]
+                counterturn = Rotation.from_rotvec(-.25 * (wrist * measured.inv()).as_rotvec()) * measured
+                available_drop = max(0., point[2] - route[1][1][0][2] - .012)
+                entry_panels = [box for panel in panels for box in (
+                    split_panel_interval(panel, max_step_deg=1.) if panel["name"] in FLAPS[:2] else [panel])]
+                for offset, descent in (((.035, .110, -.040), .040), ((.040, .075, .010), .040),
+                                        ((.035, .110, -.040), 0.), ((.025, .160, -.065), .090)):
+                    stage = (flap + ".align.outboard", (tip + offset, counterturn, self.current_jaw(side)), 192)
+                    drop = min(descent, available_drop)
+                    align = (phase, (point - drop * UP, wrist, jaw), ticks)
+                    staged, bands = [stage, align, *route[1:]], [bounds[0], *bounds]
+                    plan, _ = self.select(flap, side, [((label, offset, drop), staged, bands)], entry_panels,
+                                          split_panel=target_split)
+                    if plan is not None:
+                        route, bounds = staged, bands
+                        break
             if plan is None:
                 continue
             self.attempts.manipulated.add(flap)
@@ -1626,6 +2034,31 @@ class StabilizedOpening(Opening):
             self.retrack(flap, side, "recatch")
         return False
 
+    def recatch_short_rear(self, flap, observed):
+        """Slide under a returning edge from the side, then repeat the measured crest."""
+        _, rear, bands = self.deep_outer_route("l", flap, 10., COMPACT_REAR_LEFT_SWEEPS[0])
+        def paths():
+            for lead in (42., 50., 35.):
+                start = next(i for i in range(3, len(rear)) if bands[i][flap][1]-11. >= observed-lead)
+                _, (point, wrist, jaw), _ = rear[start]
+                path = [(flap+".recatch.align", (point+[-.052, 0., 0.], wrist, jaw), 80),
+                        (flap+".recatch.seat", (point, wrist, jaw), 64)]
+                ranges = [{flap: (observed-20., observed+6.)}]*2
+                for (_, goal, _), band in zip(rear[start+1:], bands[start+1:], strict=True):
+                    path.append((flap+".recatch.sweep", goal, 36))
+                    lo, hi = band[flap]
+                    ranges.append({flap: (lo, max(hi, observed+6.))})
+                yield lead, path, ranges
+        plan, _ = self.select(flap, "l", paths(), self.panels(), split_panel=flap)
+        if plan is None:
+            return False
+        self.robot.execute_planned(plan)
+        angle = self.carton.angle(flap)
+        lifted = angle is not None and angle >= 145.
+        self.attempts.record(flap, "l", "recatch", "lifted" if lifted else "unconfirmed",
+                             before_deg=observed, angle_deg=angle)
+        return lifted
+
     def release(self, side, flap, sweep, intervals, catches=0):
         self.retrack(flap, side, "sweep")
         if flap == FLAPS[1] and side == "l":
@@ -1635,10 +2068,20 @@ class StabilizedOpening(Opening):
                 return False
             if not self.withdraw(side, flap):
                 return False
+            length, width, _ = self.carton.dimensions
+            catch_rebound = length - 2*self.carton.inner_depth < .020 or (
+                self.repositioned and width >= .28)
             samples = []
             for _ in range(6):
                 self.robot.wait(60, flap+".observe")
                 samples.append(self.carton.angle(flap))
+                if (catch_rebound and samples[-1] is not None and 105. < samples[-1] < 138.
+                        and catches < 3):
+                    # The blade is clear of the side edge. Start the next
+                    # pickup before the returning panel falls below vertical.
+                    if self.recatch_short_rear(flap, samples[-1]):
+                        return StabilizedOpening.release(self, side, flap, sweep, intervals, catches + 1)
+                    break
                 if len(samples) >= 3 and samples[-1] is not None:
                     if samples[-1] < 139. or (
                             all(a is not None for a in samples[-3:]) and np.ptp(samples[-3:]) <= 3.):
@@ -1655,15 +2098,40 @@ class StabilizedOpening(Opening):
             self.robot.wait(880, flap+".return")
             self.retrack(flap, side, "return")
             resting = self.carton.angle(flap)
+            if resting is not None and resting > 120. and self.park(side):
+                # The retreating wrist can hide a wall after a large slide.
+                # Refit with both arms clear before deciding whether the
+                # rear leaf really returned. Require a fresh release test.
+                observation = self.retrack(flap, side, "clear_view")
+                if observation["updated"]:
+                    clear_angles = []
+                    for _ in range(3):
+                        self.robot.wait(60, flap + ".observe")
+                        angle = self.carton.angle(flap)
+                        if angle is None or angle <= 140. or not self.attempts.hands_clear(flap, angle):
+                            break
+                        clear_angles.append(angle)
+                    if len(clear_angles) == 3 and np.ptp(clear_angles) <= 3.:
+                        self.attempts.record(flap, side, "release", "stable",
+                                             observed_deg=clear_angles, hands_clear=True)
+                        self.attempts.stable_angles[flap] = float(np.median(clear_angles))
+                        return True
             self.retry = resting is not None and 0. <= resting <= 28. and self.park(side)
             return False
         if flap == FLAPS[3] or (flap == FLAPS[2] and not self.tall_carton):
             # A recatch can lift the leaf without making it self-supporting.
             # Retest before removing the low carton's opposite brace.
             for _ in range(1 if self.tall_carton else 4):
-                ok = super().release(side, flap, sweep, intervals)
+                ok = super().release(side, flap, sweep, intervals, early_recatch=True)
                 supported = side in self.attempts.support
                 self.retrack(flap, side, "recatch" if supported else "release")
+                if not ok and not supported and flap == FLAPS[2]:
+                    # A missed recatch leaves the wrist outside the lip.
+                    # Clear the returning leaf before reloading the brace.
+                    if self.park(side, start_leaf=flap, leaf_range=(-5., 165.)):
+                        self.robot.wait(1100, flap + ".return")
+                        resting = self.carton.shallow_inner_angle(flap)
+                        self.retry = resting is not None and abs(resting) <= 5.
                 if not ok or not supported:
                     break
             return ok
@@ -1671,21 +2139,38 @@ class StabilizedOpening(Opening):
             if (not self.tall_carton and sweep is not None
                     and not self.catch_return(side, flap, sweep, intervals)):
                 return False
-            if (flap == FLAPS[0] and self.repositioned and "r" in self.sidewall_braces
-                    and not self.unbrace("r")):
+            if flap == FLAPS[0] and "r" in self.sidewall_braces and not self.unbrace("r"):
                 return False
             if not self.withdraw(side, flap):
                 return False
-            self.robot.wait(100, flap + ".settle")
-            samples = []
-            for _ in range(3):
-                self.robot.wait(60, flap + ".observe")
-                samples.append(self.carton.angle(flap))
-            ok = (
-                all(a is not None and a > 140.0 for a in samples)
-                and np.ptp(samples) <= 3.0
-                and self.attempts.hands_clear(flap, samples[-1])
-            )
+
+            def observe_release():
+                self.robot.wait(100, flap + ".settle")
+                samples = []
+                for _ in range(3):
+                    self.robot.wait(60, flap + ".observe")
+                    samples.append(self.carton.angle(flap))
+                stable = all(a is not None and a > 140. for a in samples) and np.ptp(samples) <= 3.
+                return samples, stable
+
+            samples, stable = observe_release()
+            if self.repositioned and stable:
+                # A sidewall stop can remain close to a latched leaf.
+                # Withdraw the free hands before confirming the release.
+                cleared = False
+                for hand in "lr":
+                    if self.attempts.hands_clear(flap, samples[-1], hands=(hand,)):
+                        continue
+                    if hand in self.sidewall_braces and not self.unbrace(hand):
+                        break
+                    if hand in self.braces or hand in self.attempts.support:
+                        break
+                    if not self.attempts.hands_clear(flap, samples[-1], hands=(hand,)) and not self.park(hand):
+                        break
+                    cleared = True
+                if cleared:
+                    samples, stable = observe_release()
+            ok = stable and self.attempts.hands_clear(flap, samples[-1])
             self.attempts.record(
                 flap, side, "release", "stable" if ok else "returning", observed_deg=samples
             )
@@ -1800,6 +2285,8 @@ class CompactStabilizedOpening(StabilizedOpening):
             yield from self.front_edge_brace_routes(flap, side)
             return
         length, width, height = self.carton.dimensions
+        # The rear sweep pivots a short box around a sidewall stop.
+        # Load the opposite front rim from above to resist that turn.
         if self.free_carton and flap == FLAPS[0]:
             yield from self.sidewall_routes(flap, side)
         rear = flap == FLAPS[0]
@@ -1822,6 +2309,7 @@ class CompactStabilizedOpening(StabilizedOpening):
                 if self.free_carton and not rear:
                     # Allow for additional yaw as the rear leaf
                     # rebounds against the anchored front corner.
+                    load -= .002
                     load += np.interp(-self.carton.visual.yaw, np.deg2rad([0., 1., 4., 6.]),
                                       (0., .0015, .0015, 0.))
                 route = [
@@ -1837,47 +2325,35 @@ class CompactStabilizedOpening(StabilizedOpening):
                 yield (x, y, roll, pitch, jaw), route, None
 
     def front_edge_brace_routes(self, flap, side):
-        """Use a rigid wall stop for a moving box and the front edge for a fixed box."""
+        """Hold the open left leaf on a moving box or the front edge on a fixed box."""
         leaf = FLAPS[0]
         hinge = self.carton.hinge_position(leaf)
         half, depth = self.carton.panel_dimensions(leaf)
         angle = np.deg2rad(self.attempts.stable_angles[leaf])
         radial = np.cos(angle)*FORWARD + np.sin(angle)*UP
         if self.free_carton:
-            # Approach the outside face from the front with a low pad.
-            stage = blade_goal(side, "U", hinge+[.124, -.146, .116],
-                               wrist_frame(FORWARD+.45*UP, np.array([1., 0., 0.]), 48.),
-                               .039, (-.003, -.004, -.0298))
-            for vec, station, z in (
-                ((-1.54931, -1.29301, -1.82648), -.051, -.0149),
-                ((-1.51026, -1.25081, -1.81927), -.0446, -.0038),
-                ((-1.65505, -1.36254, -1.76523), -.08866, -.00685),
-                ((-1.65505, -1.36254, -1.76523), -.092, -.005),
-            ):
-                wrist = Rotation.from_rotvec(vec)
-                point = self.carton.hinge_position(flap) + [0., station, z]
-                path = [(flap+".brace.stage", stage, 220)]
-                path.extend(
+            # Load the already open left panel against its hinge stop.
+            # This keeps both wrists on their own side of the narrow cavity.
+            left = FLAPS[2]
+            angle = self.carton.angle(left)
+            if angle is None:
+                angle = self.attempts.stable_angles.get(left)
+            if angle is None or angle < 140.:
+                return
+            hinge = self.carton.hinge_position(left)
+            half, depth = self.carton.panel_dimensions(left)
+            wrist = Rotation.from_rotvec([-.84977, 1.35079, 1.47187])
+            for station in (-.75, -.65):
+                point = hinge + [-.79*depth, station*half, 0.]
+                path = [
                     (flap+".brace."+phase,
-                     blade_goal(side, "U", point+[dx, dy, dz], wrist, .039,
-                                (.0003, -.0045, -.0298)), ticks)
-                    for phase, dx, dy, dz, ticks in (
-                        ("approach", .024, -.080, .103, 220), ("lower", .024, -.060, .004, 110),
-                        ("seat", .012, 0., 0., 120), ("load", -.001, 0., 0., 96)))
-                yield ("wall", vec, station, z), path, None
-                # Box rotation can put the cross-body move through the
-                # opposite housing. Stage nearer the left arm first.
-                p, wr, jaw = stage
-                via = (flap+".brace.stage", (p+[-.012, 0., 0.], wr, jaw), 220)
-                yield ("wall", vec, station, z, "offset"), [via, *path[1:]], None
-                if self.repositioned:
-                    # Cross ahead of the open flap before coming back
-                    # towards the side wall on the existing descent.
-                    for shift in ((-.075, .005, .035),
-                                  (-.035, -.026, .025), (-.054, -.035, .045),
-                                  (-.025, -.045, -.015), (-.06, -.06, .01)):
-                        via = (flap+".brace.stage", (p+shift, wr, jaw), 220)
-                        yield ("wall", vec, station, z, shift), [via, *path[1:]], None
+                     blade_goal(side, "U", point+[dx, 0., z], wrist, .04,
+                                (.000466, -.0045, -.027)), ticks)
+                    for phase, dx, z, ticks in (
+                        ("approach", 0., .120, 220), ("lower", 0., .065, 110),
+                        ("seat", 0., .044, 70), ("load", -.007, .017, 125))
+                ]
+                yield ("left_panel", station), path, None
             return
         for fraction in (.94, .86):
             point = hinge + fraction*depth*radial + [half, .0015, -.0026]
@@ -1920,16 +2396,10 @@ class CompactStabilizedOpening(StabilizedOpening):
 
         def routes():
             if self.free_carton:
-                # Clear the front edge with the whole blade before crossing
-                # the width of the box. A sideways move at the sidewall
-                # catches the front corner and yaws the free carton.
-                for dy, dz in ((-.195, .050), (-.175, .050), (-.145, .020)):
-                    for dx in (-.145, -.20, -.09):
-                        yield ("wall_exit", dx, dy, dz), [
-                            (flap+".unbrace.clear", (tip+[.025, -.010, 0.], wrist, jaw), 90),
-                            (flap+".unbrace", (tip+[.025, dy, dz], wrist, jaw), 180),
-                            (flap+".unbrace.away", (tip+[dx, dy, dz], wrist, jaw), 220),
-                        ], None
+                for rise in (.12, .09, .06):
+                    yield ("panel_exit", rise), [
+                        (flap+".unbrace", (tip+rise*UP, wrist, jaw), 160),
+                    ], None
                 return
             for blend in (.35, .55, .20, 0.):
                 tilt = Rotation.from_rotvec(blend*(rest*wrist.inv()).as_rotvec())*wrist
@@ -1943,7 +2413,11 @@ class CompactStabilizedOpening(StabilizedOpening):
                         if blend:
                             path.append((flap+".unbrace.park", (tip+[-.160, dy, dz], tilt, jaw), 160))
                         yield ("withdraw", dx, dy, dz, blend), path, None
-        plan, _ = self.select(flap, side, routes(), self.cavity_obstacles())
+        panels = self.cavity_obstacles()
+        if self.free_carton:
+            panels = [box for panel in panels for box in (
+                split_panel_interval(panel, max_step_deg=1.) if panel["name"] in FLAPS else [panel])]
+        plan, _ = self.select(flap, side, routes(), panels)
         if plan is None:
             return False
         self.robot.execute_planned(plan)
@@ -1973,6 +2447,16 @@ class CompactStabilizedOpening(StabilizedOpening):
                     # A short leaf's top-face ray overstates its hinge angle.
                     # Lower the entry under the lip, blending out on lift.
                     point -= .0025 * np.interp(angle, (14., 36.), (1., 0.)) * UP
+                    # Raise the contact radius through vertical. A short lever
+                    # pushes the carton sideways before the hinge turns.
+                    lift = np.interp(angle, (45., 72., 96., 120.), (0., 1., 1., 0.))
+                    point += lift * np.array([.003, -.003, .011])
+                    # When the front sweep turns the far left corner
+                    # towards the blade, roll higher and ease off the
+                    # side load rather than pivoting about the brace.
+                    skew = self.carton.dimensions[1] * np.sin(self.carton.visual.yaw) / 2
+                    relief = np.clip(skew - BOARD_THICKNESS, 0., BOARD_THICKNESS / 2)
+                    point += lift * relief * np.array([-1., 0., 1.])
                 if extra:
                     weight = 1. if i == 2 else np.interp(angle, (14., 65.), (1., 0.))
                     adjustment = [extra, .004, -.65*extra] if extra > 0. else [0., .002, extra]
@@ -2017,8 +2501,9 @@ class CompactStabilizedOpening(StabilizedOpening):
             yield self.deep_outer_route(side, flap, start_angle, COMPACT_REAR_LEFT_SWEEPS[2])
         if side == "l" and flap == FLAPS[0]:
             if self.free_carton:
-                yield self.outer_route(side, flap, start_angle,
-                                       (-.29, -.10, -63., .004, .80, -94., -.006))
+                for finish in (-76., -80., -94.):
+                    yield self.outer_route(side, flap, start_angle,
+                                           (-.29, -.10, -63., .004, .80, finish, -.006))
             yield self.outer_route(side, flap, start_angle, (-.29, -.10, -63., .004, .80, -94.))
             for extra in (-.006, -.004, .005, .008):
                 yield self.outer_route(side, flap, start_angle,
@@ -2125,6 +2610,11 @@ class CompactStabilizedOpening(StabilizedOpening):
             if self.free_carton and flap == FLAPS[0]:
                 cuts = tuple(i for i in range(probe+1, len(route)+1)
                              if i == len(route) or bands[i-1][flap][1] >= 122. or (i-probe) % 2 == 0)
+            elif rear_retry:
+                # The short rear leaf can slip off the corner during the
+                # roll. Re-estimate its hinge before committing to the crest.
+                cuts = tuple(i for i in range(probe+1, len(route)+1)
+                             if i == len(route) or (i-probe) in (3, 6) or bands[i-1][flap][1] >= 111.)
             else:
                 cuts = (min(probe+3, len(route)), min(probe+6, len(route)), len(route))
             crest_angle = None
@@ -2154,7 +2644,10 @@ class CompactStabilizedOpening(StabilizedOpening):
                             and observed is not None and observed >= 104.):
                         if not self.unbrace(brace_side):
                             return False
-                        crest_angle = self.finish_front_crest(side, flap)
+                        crest_angle = self.finish_short_crest(side, flap)
+                        break
+                    if rear_retry and observed is not None and observed >= 96.:
+                        crest_angle = self.finish_short_crest(side, flap)
                         break
                     if observed is not None and observed < 28.:
                         break
@@ -2162,6 +2655,17 @@ class CompactStabilizedOpening(StabilizedOpening):
             self.attempts.record(flap, side, "opening", "visible" if angle is not None else "unknown",
                                  angle_deg=angle)
             if angle is None:
+                return False
+            if rear_retry and 100. < angle < 140.:
+                # The opener has slipped below the short rear leaf. Clear the
+                # opposite housing while the observed leaf is still up, before
+                # a recatch can drive the returning leaf across the brace.
+                self.retrack(flap, side, "before_return")
+                if self.unbrace("r") and self.withdraw(side, flap):
+                    self.robot.wait(880, flap + ".return")
+                    self.retrack(flap, side, "return")
+                    resting = self.carton.angle(flap)
+                    self.retry = resting is not None and 0. <= resting <= 28. and self.park(side)
                 return False
             finish = config[:6] if len(config) == 7 else config
             if angle >= 140. or (angle >= 78. and (
@@ -2180,23 +2684,37 @@ class CompactStabilizedOpening(StabilizedOpening):
                 return False
         return False
 
-    def finish_front_crest(self, side, flap):
+    def finish_short_crest(self, side, flap):
         """Advance from the measured blade pose while the short leaf follows."""
         angle = self.carton.angle(flap)
         stalled = 0
+        terminal = 146. if flap == FLAPS[1] else 152.
         for _ in range(12):
-            if angle is None or angle < 95. or angle >= 152.:
+            if angle is None or angle < 95. or angle >= terminal:
                 break
             tip, wrist = self.robot.pose(side)
             jaw = self.current_jaw(side)
             hinge = self.carton.hinge_position(flap)
-            radius = tip + wrist.apply(blade_offset(side, "U", jaw)) - hinge
+            corner = blade_offset(side, "U", jaw)
+            if flap == FLAPS[1]:
+                corner = corner + [.0004, -.004, -.024]
+            radius = tip + wrist.apply(corner) - hinge
             # Rotate the present contact around the observed hinge, rather
             # than sending the pad to the free edge of a nominal full arc.
             paths = []
             for advance in (7., 4.):
-                arc = Rotation.from_euler("x", advance, degrees=True).apply(radius) - radius
+                turn = advance if flap == FLAPS[0] else -advance
+                arc = Rotation.from_euler("x", turn, degrees=True).apply(radius) - radius
                 bite = .0025 * stalled * np.array([1. if side == "l" else -1., 0., 0.])
+                if flap == FLAPS[1]:
+                    # Correct lateral drift from the measured pad, before it
+                    # slips off the short rear edge during the crest.
+                    half_span, _ = self.carton.panel_dimensions(flap)
+                    overlap = radius[0] + half_span
+                    # As the flap slopes away the pad bears on its face.
+                    # Ease the lateral feed to avoid turning the carton.
+                    feed = np.interp(angle, (115., 130.), (.006, .0035))
+                    bite[0] = np.clip(.014 - overlap, 0., feed)
                 goal = (tip + arc + bite, wrist, jaw)
                 paths.append((advance, [(flap+".crest", goal, 58)],
                               [{flap: (angle-8., angle+advance+7.)}]))
@@ -2221,6 +2739,44 @@ class CompactStabilizedOpening(StabilizedOpening):
                 break
         return angle
 
+    def settle_rear_crest(self, side, flap):
+        """Follow a returning short leaf on the same measured hinge arc."""
+        for _ in range(5):
+            angle = self.carton.angle(flap)
+            if angle is None or angle <= 140.:
+                return False
+            p, wrist = self.robot.pose(side)
+            jaw = self.current_jaw(side)
+            corner = blade_offset(side, "U", jaw) + [.0004, -.004, -.024]
+            radius = p + wrist.apply(corner) - self.carton.hinge_position(flap)
+            paths = []
+            for turn in (19., 22.):
+                delta = Rotation.from_euler("x", turn, degrees=True).apply(radius) - radius
+                # Re-seat laterally while unloaded. A second rebound can
+                # otherwise move the side edge past the corner of the pad.
+                span, _ = self.carton.panel_dimensions(flap)
+                seat = np.clip(.013 - (radius[0] + span), 0., .007)
+                goal = (p + delta + [seat, 0., .003], wrist, jaw)
+                paths.append((turn, [(flap+".backoff", goal, 88)], [{flap: (108., angle+6.)}]))
+            plan, _ = self.select(flap, side, paths, self.panels())
+            if plan is None:
+                return False
+            self.robot.execute_planned(plan)
+            self.robot.wait(170, flap+".backoff.settle")
+            self.retrack(flap, side, "backoff")
+            held = self.carton.angle(flap)
+            if held is None or held < 108.:
+                return False
+            if held > 140.:
+                self.robot.wait(96, flap+".backoff.observe")
+                confirmed = self.carton.angle(flap)
+                if confirmed is not None and confirmed > 140. and abs(held-confirmed) <= 3.:
+                    return True
+            lifted = self.finish_short_crest(side, flap)
+            if lifted is None or lifted <= 140.:
+                return False
+        return False
+
     def brace_in_range(self):
         x, y = self.anchor[:2]
         contact = self.carton.origin + self.carton.rotation.apply([x, y, 0.])
@@ -2228,6 +2784,10 @@ class CompactStabilizedOpening(StabilizedOpening):
 
     def release(self, side, flap, sweep, intervals):
         if self.free_carton and flap == FLAPS[1]:
+            # Check for rebound while the rim is still braced and the
+            # opening pad can follow the same edge without crossing it.
+            if not self.settle_rear_crest(side, flap):
+                return False
             return super().release(side, flap, sweep, intervals)
         self.retrack(flap, side, "sweep")
         if flap in FLAPS[:2]:
@@ -2288,10 +2848,24 @@ class CompactStabilizedOpening(StabilizedOpening):
         panels = [dict(p, angle=(depression-4., depression+5.)) if p["name"] == pressed
                   else p for p in self.panels()]
 
+        def entry_panels(obstacles):
+            # Link 6 passes the opened front leaf while the blade slides
+            # along the seam. Cover its full interval in short sectors.
+            if not self.free_carton:
+                return obstacles
+            return [box for panel in obstacles for box in (
+                split_panel_interval(panel, max_step_deg=1.) if panel["name"] == FLAPS[0]
+                else (panel,))]
+
+        panels = entry_panels(panels)
+
         def routes():
             for config in COMPACT_LEFT_INNER_SWEEPS:
                 for seating, slide, bite in (
-                    *(((.018, (.009, 0.), .004),) if self.free_carton else ()),
+                    # Slide away from the pressing pad before lifting. A
+                    # straight insertion drags the compact free carton.
+                    *(((.014, (.009, -.020), .007), (.014, (.009, -.017), .007),
+                       (.014, (.009, -.014), .007)) if self.free_carton else ()),
                     (.018, (.009, 0.), .007), (.018, (.009, 0.), .004),
                     (.014, (.009, -.020), .007), (.014, (.009, 0.), .007),
                     (.020, (.019, 0.), .007), (.016, (.018, -.008), .007),
@@ -2345,7 +2919,7 @@ class CompactStabilizedOpening(StabilizedOpening):
             anchored = [dict(p, angle=(depression-4., depression+5.)) if p["name"] == pressed
                         else p for p in self.panels()]
             lift, _ = self.select(
-                flap, "l", [(config, route[seat:split], intervals[seat:split])], anchored)
+                flap, "l", [(config, route[seat:split], intervals[seat:split])], entry_panels(anchored))
             if lift is None:
                 return False
             self.robot.execute_planned(lift[:probe-seat])
@@ -2363,12 +2937,13 @@ class CompactStabilizedOpening(StabilizedOpening):
             if self.free_carton:
                 self.retrack(flap, "l", "before_press_park", max_step_m=.018)
             release_band = (min(-28., depression-4.), 8.)
-            if not self.park("r", start_leaf=pressed, leaf_range=release_band):
+            if not self.park("r", start_leaf=pressed, leaf_range=release_band,
+                             releasing_press=self.free_carton):
                 if not self.free_carton:
                     return False
                 self.robot.wait(36, pressed + ".press.observe")
                 self.retrack(flap, "l", "press_recovery", max_step_m=.018)
-                if not self.park("r", start_leaf=pressed, leaf_range=release_band):
+                if not self.park("r", start_leaf=pressed, leaf_range=release_band, releasing_press=True):
                     return False
             self.retrack(flap, "l", "after_press_park")
             # With a rejected wrist calibration the head can lose sight of
@@ -2440,8 +3015,8 @@ class CompactStabilizedOpening(StabilizedOpening):
             if self.probe_retreat_blocked or not self.unbrace("r") or not ok:
                 return False
 
-        if self.free_carton:
-            self.reposition_carton(mid_cycle=True)
+        if self.free_carton and self.reposition_carton(mid_cycle=True) is False:
+            return False
         return self.open_inner_pair()
 
     def open_inner_pair(self):
@@ -2449,7 +3024,12 @@ class CompactStabilizedOpening(StabilizedOpening):
         if not self.park("l"):
             return False
         self.retrack(right, "r", "before_press")
-        depression = self.press("r", right, press_inset=.003 if self.free_carton else 0.)
+        # A compact lid can meet the minimum gap while still leaving too
+        # little depth for the checked lateral seating path.
+        depression = self.press(
+            "r", right, press_inset=.003 if self.free_carton else 0.,
+            preferred_edge_drop=.019 if self.free_carton else MIN_PRESSED_EDGE_DROP,
+        )
         if depression is None:
             return False
         self.robot.wait(360 if self.free_carton else 24, right + ".press.settle")
@@ -2473,10 +3053,7 @@ class CompactStabilizedOpening(StabilizedOpening):
         if before is None or abs(before) >= 5.:
             return False
         if self.free_carton:
-            self.right_entries = (
-                ((-1.8428, .6599, 1.1997), .032),
-                ((-1.9254, .5814, 1.3757), -.0053),
-            )
+            self.right_entries = self.CAVITY_ENTRIES
             for self.entry in self.right_entries:
                 paired = self.plan_right_brace(flap, before)
                 if paired is not None:
@@ -2486,16 +3063,23 @@ class CompactStabilizedOpening(StabilizedOpening):
         if paired is None:
             self.attempts.record(flap, "l", "brace", "unreachable")
             return False
-        plan, anchor = paired
+        plan, anchor, right_staged = paired
         self.robot.execute_planned(plan)
         self.robot.wait(30, flap + ".brace.settle")
         self.braces["l"] = flap
         self.attempts.record(flap, "l", "brace", "loaded", anchor=anchor)
         self.retrack(flap, "r", "before_open")
-        ok = self.lift_braced_right(flap)
+        ok = self.lift_braced_right(flap, right_staged=right_staged)
         if self.probe_retreat_blocked:
             return False
         return ("l" not in self.braces or self.unbrace("l")) and ok and self.verify_open()
+
+    CAVITY_ENTRIES = (
+        ((-1.92392, .59637, 1.38612), -.01040),
+        ((-1.88404, .62238, 1.35715), .00147),
+        ((-2.24397, .32475, 1.36119), -.04851),
+        ((-2.20037, .41811, 1.33099), -.04753),
+    )
 
     def compact_right_route(self, before):
         # Slow the lip transfer to reduce the force from hinge damping.
@@ -2506,67 +3090,104 @@ class CompactStabilizedOpening(StabilizedOpening):
             vec, y = self.entry
             initial = Rotation.from_rotvec(vec)
             rim = self.carton.hinge_position(FLAPS[3])[2]
+            tip, attitude = self.robot.pose("r")
+            if tip[0] > self.carton.dimensions[0] / 2 + .11 and tip[2] < rim + .24:
+                # The low outboard park already clears the crossing path.
+                # Lift there without extending farther toward the joint limits.
+                phase, (_, _, jaw), ticks = route[0]
+                route[0] = phase, (tip + [0., -.025, .040], attitude, jaw), ticks
             # Keep the right forearm outboard until the left pad is seated.
             for index in (1, 2):
                 phase, (p, wrist, jaw), ticks = route[index]
                 route[index] = phase, (p+[.125, .045, .023], wrist, jaw), ticks
             for i, (phase, (p, wrist, jaw), ticks) in enumerate(route):
-                if i < 3 or i > 36:
+                if i < 3 or i > 63:
                     continue
                 edge = blade_offset("r", "U", jaw)+[-.000422, -.004500, -.029126]
                 pt = p+wrist.apply(edge)
-                w = np.interp(i, (14, 23, 36), (1., .40, 0.))
+                # Lift vertically before rolling onto the wide pad. Sliding
+                # along the seam under load pivots the box about the brace.
+                w = np.interp(i, (45, 57), (1., 0.))
                 wr = Rotation.from_rotvec(w*(initial*wrist.inv()).as_rotvec())*wrist
                 pt[1] += w*(y-pt[1])
-                # The seven insertion points share one height. Roll about
-                # the pad corner through the first six subdivided lift arcs.
                 if phase.endswith(".insert"):
-                    pt[2] = rim-.0035
-                pt[0] += np.interp(i, (6, 12, 20, 28, 33, 36),
-                                   (-.002, -.002, .001, .004, .006, .004))
-                pt[2] += np.interp(i, (12, 13, 16, 22, 32, 36), (0., .0035, .004, .0045, .004, .004))
-                if 9 <= i <= 32:
-                    # Avoid dwelling on the foam. The actuator still limits
-                    # each joint increment along the checked trajectory.
-                    ticks = 4 if phase.endswith(".insert") else 2
+                    pt[2] = rim-.0055
+                    ticks = 24
+                elif phase.endswith(".probe") and i <= 44:
+                    ticks = 10
+                # Ease the feed until the heel has cleared the contents.
+                pt[0] += np.interp(i, (6, 12, 16, 21, 28, 33, 36, 39, 44, 49, 57),
+                                   (-.002, -.0015, -.0015, -.0006, .003, .0075, .009, .011, .010, .006, 0.))
+                pt[2] += np.interp(i, (10, 12, 13, 16, 22, 32, 36, 37, 39, 44, 49, 57),
+                                   (0., .0003, .003, .0053, .0085, .009, .0107, .009, .010, .008, .006, 0.))
+                if 43 <= i <= 53:
+                    # Build overlap gradually while still lifting. The jaw
+                    # stroke changes at the transfer to the articulated arc.
+                    feed = np.interp(i, (43, 48, 50, 53), (0., .006, .010, 0.))
+                    pt += feed*np.array([1., 0., -.65])
+                    wr = Rotation.from_euler("y", np.interp(i, (43, 48, 50, 53), (0., 7.8, 13., 0.)), degrees=True)*wr
+                if i >= 50:
+                    # Allow the actuators to settle through the turn. A
+                    # fast reversal can dip the housing over the free edge.
+                    if i > 50:
+                        ticks = 64 if i <= 54 else 40
+                    # Keep the blade inside the free edge through vertical.
+                    # The panel is shorter than the swept radius of the pad.
+                    # Pitch around the contact corner to lift the housing
+                    # clear of the flap without sacrificing pad overlap.
+                    pitch = np.interp(i, (50, 51, 53, 56, 59, 63), (0., 14., 35., 35., 23., 0.))
+                    wr = Rotation.from_euler("y", pitch, degrees=True)*wr
+                    pt[2] -= np.interp(i, (50, 51, 53, 56, 59, 63), (0., .004, .012, .019, .018, 0.))
+                    pt[0] += np.interp(i, (50, 51, 54, 59, 63), (0., .008, .018, .018, 0.))
                 route[i] = phase, (pt-wr.apply(edge), wr, jaw), ticks
             config = (config, self.entry)
         return config, [(phase, goal, 2*ticks if phase.endswith(".probe") else ticks)
                         for phase, goal, ticks in route], bounds
 
-    def lift_braced_right(self, flap):
+    def lift_braced_right(self, flap, *, right_staged=False):
         before = self.carton.shallow_inner_angle(flap)
         if before is None or abs(before) >= 5.:
             return False
         config, route, bounds = self.compact_right_route(before)
         split = next(i for i, p in enumerate(route) if p[0].endswith(".sweep"))
+        start = int(right_staged)
         panels = [box for p in self.cavity_obstacles() for box in (
             split_panel_interval(p, max_step_deg=1.)
             if self.free_carton and p["name"] in FLAPS[:3] else [p])]
-        probe, _ = self.select(flap, "r", [(config, route[:split], bounds[:split])], panels,
+        probe, _ = self.select(flap, "r", [(config, route[start:split], bounds[start:split])], panels,
                                split_panel=flap if self.free_carton else None)
         if self.free_carton and probe is None:
             for self.entry in self.right_entries:
                 config, route, bounds = self.compact_right_route(before)
-                probe, _ = self.select(flap, "r", [(config, route[:split], bounds[:split])],
+                probe, _ = self.select(flap, "r", [(config, route[start:split], bounds[start:split])],
                                        panels, split_panel=flap)
                 if probe is not None:
                     break
         if probe is None:
             return False
         self.attempts.manipulated.add(flap)
+        early_release = False
         if self.free_carton:
-            for i, step in enumerate(probe):
+            for i, step in enumerate(probe, start=start):
                 self.robot.execute_planned([step])
                 if i in (9, 11, 12, 16, 20, 24, 28, 32, 36, 40, 44):
                     self.attempts.record(flap, "r", "sweep_feedback", "lip", index=i,
                                          angle_deg=self.carton.shallow_inner_angle(flap))
+                if right_staged and i in (40, 44) and self.attempts.follows(
+                        flap, "r", before, observe=self.carton.shallow_inner_angle):
+                    # Transfer the load once the camera sees the leaf on the
+                    # opening blade. The later roll can move the front leaf
+                    # into the opposite wrist's retreat corridor.
+                    self.retrack(flap, "r", "early_brace_release")
+                    if self.unbrace("l"):
+                        early_release, split = True, i + 1
+                        break
         else:
             self.robot.execute_planned(probe)
         if self.free_carton:
             # The braced wrist hides the central strip through the crest.
             self.carton.edge_view = flap
-        following = self.attempts.follows(flap, "r", before)
+        following = early_release or self.attempts.follows(flap, "r", before)
         limit = split + (4 if self.free_carton else 1)
         while not following and self.carton.angle(flap) is None and split < limit:
             extra, _ = self.select(flap, "r", [(config, route[split:split+1], bounds[split:split+1])],
@@ -2587,11 +3208,10 @@ class CompactStabilizedOpening(StabilizedOpening):
                 self.retrack(flap, "r", "probe_miss")
                 return False
 
-        # The right forearm needs the front corridor past the crest.
-        # Withdraw the stop while the blade holds the leaf, then use the
-        # pose measured at the end of unbrace for the remaining sweep.
+        # The left panel brace leaves the front corridor open. Keep it
+        # loaded until the right blade has carried the leaf over vertical.
         self.retrack(flap, "r", "after_probe")
-        if not self.unbrace("l"):
+        if not self.free_carton and not self.unbrace("l"):
             return False
         _, route, bounds = self.compact_right_route(before)
 
@@ -2601,10 +3221,17 @@ class CompactStabilizedOpening(StabilizedOpening):
                     (phase, (p+height*UP, wrist, jaw), ticks)
                     for phase, (p, wrist, jaw), ticks in route[split:]
                 ], bounds[split:]
-        tail, _ = self.select(flap, "r", options(), self.cavity_obstacles())
+        if not self.free_carton:
+            tail, _ = self.select(flap, "r", options(), self.cavity_obstacles())
+        else:
+            panels = [box for panel in self.cavity_obstacles() for box in (
+                split_panel_interval(panel, max_step_deg=1.) if panel["name"] in FLAPS[:3] else [panel])]
+            tail, _ = self.select(flap, "r", options(), panels, split_panel=flap)
         if tail is None:
             return False
         self.robot.execute_planned(tail)
+        if self.free_carton and not self.unbrace("l"):
+            return False
         self.retrack(flap, "r", "after_inner_sweep")
         angle = self.carton.angle(flap)
         self.attempts.record(flap, "r", "opening", "visible" if angle is not None else "unknown",
@@ -2614,39 +3241,50 @@ class CompactStabilizedOpening(StabilizedOpening):
     def plan_right_brace(self, flap, before):
         """Check the loaded brace and cavity probe together before executing either."""
         panels = self.cavity_obstacles()
+        if self.free_carton:
+            for panel in panels:
+                if panel["name"] == FLAPS[2]:
+                    panel["angle"] = (min(140., panel["angle"][0]), 165.)
         config, route, bounds = self.compact_right_route(before)
         split = next(i for i, p in enumerate(route) if p[0].endswith(".sweep"))
-        right = [(p, "r", g, t) for p, g, t in route[:split]]
         rejected = set()
-        for anchor, brace, _ in self.brace_routes(flap, "l"):
-            left = [(p, "l", g, t) for p, g, t in brace]
+        # Move the opening hand clear of the crossing before the left hand
+        # approaches the wall. The unchanged probe then starts from this pose.
+        corridors = (None, (.020, .055, .025)) if self.free_carton else (None,)
+        tip, wrist = self.robot.pose("r")
+        for offset in corridors:
+            prep = [] if offset is None else [
+                (flap + ".brace.clear_corridor", "r", (tip + offset, wrist, self.current_jaw("r")), 140)]
+            first = len(prep)
+            right = [(p, "r", g, t) for p, g, t in route[first:split]]
+            for anchor, brace, _ in self.brace_routes(flap, "l"):
+                left = prep + [(p, "l", g, t) for p, g, t in brace]
 
-            def obstacles(i):
-                band = {} if i < len(brace) else bounds[i-len(brace)]
-                return [box for p in panels for box in (
-                    split_panel_interval(dict(p, angle=band.get(p["name"], p["angle"])),
-                                         max_step_deg=3.)
-                    if self.free_carton and p["name"] in FLAPS
-                    else [dict(p, angle=band.get(p["name"], p["angle"]))])]
+                def obstacles(i):
+                    band = {} if i < len(left) else bounds[first+i-len(left)]
+                    return [box for p in panels for box in (
+                        split_panel_interval(dict(p, angle=band.get(p["name"], p["angle"])), max_step_deg=1.)
+                        if self.free_carton and p["name"] in FLAPS
+                        else [dict(p, angle=band.get(p["name"], p["angle"]))])]
 
-            try:
-                plan, quality = self.robot.preflight_sequence(left + right, obstacles)
-            except ReachabilityError as error:
-                info = error.details or {}
-                key = tuple(info.get(k) for k in ("phase", "reason", "link", "obstacle"))
-                if key not in rejected:
-                    rejected.add(key)
-                    self.attempts.record(flap, "l", "preflight", "rejected",
-                                         route=(anchor, config), rejected_goal=info)
-                if self.free_carton and info.get("side") == "r" and (
-                        info.get("reason") != "swept_collision"
-                        or info.get("obstacle", "").startswith(FLAPS)):
-                    return None
-                continue
-            self.attempts.record(flap, "l", "preflight", "selected", route=(anchor, config),
-                                 clearance_above_buffer_mm=round(1000*quality[-1], 2),
-                                 commanded_joint_margin_deg=round(quality[2], 2))
-            return plan[:len(brace)], anchor
+                try:
+                    plan, quality = self.robot.preflight_sequence(left + right, obstacles)
+                except ReachabilityError as error:
+                    info = error.details or {}
+                    key = tuple(info.get(k) for k in ("phase", "reason", "link", "obstacle"))
+                    if key not in rejected:
+                        rejected.add(key)
+                        self.attempts.record(flap, "l", "preflight", "rejected",
+                                             route=(anchor, config, offset), rejected_goal=info)
+                    if self.free_carton and info.get("side") == "r" and (
+                            info.get("reason") != "swept_collision"
+                            or info.get("obstacle", "").startswith(FLAPS)):
+                        break
+                    continue
+                self.attempts.record(flap, "l", "preflight", "selected", route=(anchor, config, offset),
+                                     clearance_above_buffer_mm=round(1000*quality[-1], 2),
+                                     commanded_joint_margin_deg=round(quality[2], 2))
+                return plan[:len(left)], anchor, bool(prep)
         return None
 
 
@@ -2655,17 +3293,20 @@ def main(robot, carton, params, *, attempts=None):
         raise ValueError("Stabilization requires onboard RGB-D feedback")
     if carton.dimensions[0] - 2 * carton.inner_depth < .020:
         op = CompactStabilizedOpening(robot, carton, attempts, free_carton=True)
-        op.reposition_carton()
+        if op.reposition_carton() is False:
+            return False
         return op.open_carton()
     op = StabilizedOpening(robot, carton, attempts)
-    op.reposition_carton()
+    if op.reposition_carton() is False:
+        return False
     for i, flap in enumerate(FLAPS):
-        if i == 2:
-            op.reposition_carton(mid_cycle=True)
+        if i == 2 and op.reposition_carton(mid_cycle=True) is False:
+            return False
         side, other = ("l", "r") if i % 2 == 0 else ("r", "l")
-        if i == 1 and not op.tall_carton:
-            side, other = "l", "r"
-            if not op.park(side):
+        if i == 1:
+            if not op.tall_carton:
+                side, other = "l", "r"
+            if (not op.tall_carton or op.repositioned) and not op.park(side):
                 return False
         if i == 2 and not op.tall_carton and not op.park(side):
             return False
@@ -2689,7 +3330,15 @@ def main(robot, carton, params, *, attempts=None):
                 elif i != 1 or not op.retain_brace(flap, other):
                     return False
             op.retry = False
-            op.retrack(flap, side, "before_open")
+            observation = op.retrack(flap, side, "before_open")
+            if i == 1 and trial and op.repositioned and not op.tall_carton:
+                # A rear retry follows a release and a new sidewall load.
+                # Give the depth fit another view if the old hinge was held.
+                for _ in range(2):
+                    if observation["updated"]:
+                        break
+                    op.robot.wait(24, flap + ".brace.observe")
+                    observation = op.retrack(flap, side, "before_open")
             ok = op.open_outer(side, flap) if i < 2 else op.open_inner(side, flap)
             if ok or not op.retry:
                 break

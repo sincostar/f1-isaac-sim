@@ -1,4 +1,6 @@
 """Portable, blocking robot interface for the unboxing policy."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import Iterable, Mapping, Protocol, Tuple
 

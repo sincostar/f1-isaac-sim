@@ -271,8 +271,9 @@ def test_shadow_real_reposition_plan(site, inference):
             0.17,
         )
         assert len(plan) == 16 and all(row[1] == "lr" for row in plan)
-        # Independently measured with d8da48e IsaacRobot and f1.usd collision meshes.
-        assert quality[3] == pytest.approx(0.00388939, abs=0.0001)
+        # The rolled tools turn outside the rim before descent and after lift.
+        assert plan[0][2]["r"][0][0] > plan[1][2]["r"][0][0] + .09
+        assert quality[3] == pytest.approx(0.00365462, abs=0.0001)
         poses = []
         shadow.pulse = lambda: poses.append(shadow.q.copy())
         shadow.execute_planned(plan[:4])
@@ -286,7 +287,7 @@ def test_shadow_real_reposition_plan(site, inference):
         np.testing.assert_array_equal(shadow.q[:22], baseline[:22])
         np.testing.assert_array_equal(robot.joint_positions(), baseline)
         paired = [e for e in events if e["event"] == "shadow"]
-        assert len(paired) == 16 and all(
+        assert len(paired) == len(plan) and all(
             e["synchronized"] and not e["rpc_executable"] for e in paired
         )
         assert all(path == "observations/snapshot" for path, _ in writes(site))

@@ -3,7 +3,7 @@ import math
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
-from cap.robot.clearance import oriented_box_gaps
+from cap.robot.clearance import TCP_CLEARANCE, arm_body_gaps, oriented_box_gaps
 
 
 def vector(values, size):
@@ -114,14 +114,25 @@ def gap(a, b):
 def guard(robot, q, ref, links, obstacles, body=None):
     if not np.isfinite(q).all() or np.any(q < robot.limits[:,0]-.0001) or np.any(q > robot.limits[:,1]+.0001):
         raise ValueError('超出关节限位')
+    if body is not None:
+        links = body
     arms = [list(robot._planned_boxes(s,q,ref,links).values()) for s in 'lr']
-    if body:
-        mat, shift = body
-        arms = [[(mat@p+shift, mat@r, e) for p,r,e in boxes] for boxes in arms]
     clearance = gap(*arms)
     if obstacles:
         clearance = min(clearance, gap(arms[0]+arms[1], obstacles))
-    if clearance < .002:
+    if hasattr(robot, 'body_boxes'):
+        body_boxes = robot.body_boxes(links)
+        for side in 'lr':
+            names, boxes = robot.planned_arm_body_boxes(side, q, ref, links)
+            gaps = arm_body_gaps(robot.profile, names, boxes, body_boxes, nearest=True)
+            if gaps.size:
+                i, j = np.unravel_index(gaps.argmin(), gaps.shape)
+                distance = float(gaps[i, j])
+                if distance < TCP_CLEARANCE:
+                    raise ValueError(f'机械臂与躯干碰撞预检未通过：{names[i]} 与 {body_boxes[0][j]} '
+                                     f'间距 {distance * 1000:.1f} mm，不足 2 mm')
+                clearance = min(clearance, distance)
+    if clearance < TCP_CLEARANCE:
         raise ValueError('碰撞预检未通过，双臂或环境包络间距不足 2 mm')
     return clearance
 
@@ -150,7 +161,7 @@ def plan(robot, links, ref, offsets, cmd, obstacles, cancelled):
         span = np.max(np.abs(q-prev))
         if span > (.35 if linear else np.pi/2):
             raise ValueError("关节变化过大，请增加中间点")
-        samples = max(1,math.ceil(span/.04))
+        samples = max(1,math.ceil(span/math.radians(1)))
         for fraction in np.linspace(1/samples,1,samples):
             sample = prev+(q-prev)*fraction
             minimum = min(minimum, guard(robot,sample,ref,links,obstacles))

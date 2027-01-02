@@ -7,7 +7,10 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .model import Kinematics, MAPPING
-from cap.robot.clearance import MARGIN, flap_panel_box, oriented_box_gaps, preflight_margins
+from cap.robot.clearance import (
+    MARGIN, check_arm_body_sample, flap_panel_box, oriented_box_gaps, preflight_margins,
+    sweep_sample_count, sweep_with_body_branch,
+)
 from cap.robot.interface import ReachabilityError
 
 # CameraRecorder._perception_bounds adds 3 mm along the longest unpadded
@@ -89,15 +92,17 @@ class SequenceModel(Kinematics):
             and all(not {"box", "padding", "allowed_links"}.intersection(p) for p in obstacles)
         ):
             return self._sweep(
-                phase, side, dest[self.arm[side]], obstacles, margin, q, base, transforms, evidence
+                phase, side, dest[self.arm[side]], obstacles, margin, q, base, transforms, evidence,
+                dest_jaw=dest[self.grip[side]],
             )
 
         panels = tuple(map(np.asarray, zip(*map(_obstacle, obstacles))))
         panel_names = [p["name"] for p in obstacles]
         delta = dest - q
-        travel = max(np.abs(delta[self.arm[s]]).max() for s in side)
-        count = max(1, math.ceil(travel / math.radians(1)))
+        count = sweep_sample_count(self.profile, delta, [i for s in side for i in self.arm[s]],
+                                   [self.grip[s] for s in side])
         clearance = math.inf
+        body = self.body_boxes(transforms)
 
         def check(gaps, links, others, moving):
             nonlocal clearance
@@ -135,6 +140,10 @@ class SequenceModel(Kinematics):
                 arms[s] = centers, axes, extents
                 if s not in side:
                     continue
+                check_arm_body_sample(
+                    self.profile, self.planned_arm_body_boxes(s, sample, base, transforms),
+                    body, margin, phase=phase, side=s, fraction=fraction, evidence=evidence,
+                )
                 if table_z is not None:
                     lower = centers[:, 2] - np.sum(np.abs(axes[:, 2, :]) * extents, axis=1)
                     check((lower - table_z)[:, None], names[s], ["worktable"], s)
@@ -177,7 +186,7 @@ class SequenceModel(Kinematics):
         if not callable(obstacles):
             obstacles = tuple(obstacles)
         base = self.joint_positions()
-        transforms = self.transforms(base)
+        transforms = self.transforms(base, collision=True)
         q = base.copy()
         diagnostics, plan = [], []
         minimum = math.inf
@@ -229,18 +238,20 @@ class SequenceModel(Kinematics):
                     self.reach_failure = None
                     raise ReachabilityError(str(exc), dict(exc.details or {}, **detail)) from exc
             panels = list(obstacles(i) if callable(obstacles) else obstacles)
-            gap = self._checked_sweep(
-                phase,
-                side,
-                q,
-                dest,
-                base,
-                transforms,
-                panels,
-                camera_margin,
-                table_z,
-                evidence if dual else detail,
-            )
+            def sweep(end):
+                return self._checked_sweep(phase, side, q, end, base, transforms, panels,
+                                           camera_margin, table_z, evidence if dual else detail)
+
+            if dual:
+                gap = sweep(dest)
+            else:
+                def solve(preference, quality):
+                    return self._arm_solution(phase, side, goal, q, transforms, preflight=True,
+                                              state=self._state_at(side, q, base, transforms),
+                                              diagnostics=quality, preference=preference)
+
+                dest, gap = sweep_with_body_branch(self, side, dest, base, transforms,
+                                                   diagnostics, solve, sweep)
             minimum = min(minimum, gap)
             if dual:
                 indices = {s: [*self.arm[s], self.grip[s]] for s in side}

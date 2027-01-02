@@ -7,7 +7,7 @@ import time
 import traceback
 
 import numpy as np
-from pxr import Usd, UsdGeom, UsdPhysics, Gf
+from pxr import Usd, UsdGeom, UsdPhysics
 from scipy.spatial.transform import Rotation as R
 from cap.environment.runtime import Workcell, DT
 from cap.environment.scene import tabletop_bounds
@@ -129,7 +129,7 @@ class Console:
         frames = {}
         for side in 'lr':
             tip = self.robot.tips[side]
-            offset = dict(policy=tip, contact=[.052, tip[1], .2525], link7=[0, 0, 0],
+            offset = dict(policy=tip, contact=self.env.profile.wrist_to_contact_m[side], link7=[0, 0, 0],
                           flange=[0, 0, .1105], custom=custom)[selected]
             frames[side] = tcp_frame(offset)
         if selected == 'custom':
@@ -188,33 +188,16 @@ class Console:
     def joint_move(self,q,end,speed,seconds=0):
         r = self.robot
         links = r.robot.get_link_transforms()[0].copy()
-        n = max(1,int(np.ceil(np.max(np.abs(end-q))/.04)))
+        n = max(1,int(np.ceil(np.max(np.abs(end-q))/np.deg2rad(1))))
         obstacles = self.obstacles()
         for u in np.linspace(1/n,1,n):
             sample = q+(end-q)*u
             if self.hub.stop.is_set():
                 raise ValueError('已取消')
-            body = self.body_transform(links,sample-q) if np.max(abs((sample-q)[self.body]))>1e-5 else None
+            body = r.posture_transforms(links, sample-q) if np.any((sample-q)[self.body]) else None
             guard(r,sample,q,links,obstacles,body)
         self.mark({},{},None)
         self.activity = trajectory(np.array([q,end]),speed,seconds*.45/1.5,self.velocity)
-
-    def body_transform(self,links,delta):
-        r = self.robot
-        stage = self.env.ctx.get_stage()
-        mat, shift = np.eye(3), np.zeros(3)
-        for i in self.body:
-            joint = UsdPhysics.RevoluteJoint.Get(stage,r.profile.robot_root+'/Joints/'+r.names[i])
-            link = joint.GetBody1Rel().GetTargets()[0].name
-            tf = links[r.links.index(link)]
-            rot = R.from_quat(tf[3:])
-            axis = Gf.Vec3f.Axis('XYZ'.index(joint.GetAxisAttr().Get()))
-            axis = rot.apply(np.array(joint.GetLocalRot1Attr().Get().Transform(axis)))
-            pivot = tf[:3]+rot.apply(np.array(joint.GetLocalPos1Attr().Get()))
-            d = R.from_rotvec(axis*delta[i]).as_matrix()
-            shift += mat@(pivot-d@pivot)
-            mat = mat@d
-        return mat,shift
 
     def command(self,c):
         op = c['op']

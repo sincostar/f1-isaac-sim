@@ -229,14 +229,38 @@ def open_outer(robot, carton, attempts, side, flap, sign, center, depth):
                 )
             except ReachabilityError as rejected:
                 detail = rejected.details or {}
-                key = (detail.get("reason"), detail.get("phase"),
-                       detail.get("link"), detail.get("obstacle"))
-                if key not in failures:
-                    failures[key] = detail
-                    attempts.record(flap, side, "outer_route", "rejected",
-                                    entry_inset_mm=inset * 1000, yaw=cross,
-                                    roll_deg=sign * roll, rejected_goal=detail)
-                continue
+                if detail.get("obstacle") == "body_link5" and detail.get("phase", "").endswith(".align"):
+                    # Carry the elbow forward of the shoulder before turning
+                    # the wrist in toward the carton. Keep the approach outside the rim.
+                    for forward, lateral in ((.10, .055), (.14, .035), (.075, .09)):
+                        aim = tip + [-sign * lateral, forward, .025]
+                        bridge = (prefix + ".align.outboard", aim, measured, 220)
+                        try:
+                            staged = [bridge, *route]
+                            staged_ranges = [before, *ranges]
+                            plan, quality = checked_waypoints(
+                                robot, side, staged, panel_motion(panels, flap, staged_ranges)
+                            )
+                        except ReachabilityError:
+                            continue
+                        route, ranges = staged, staged_ranges
+                        break
+                    else:
+                        plan = None
+                else:
+                    plan = None
+                if plan is not None:
+                    attempts.record(flap, side, "outer_route", "staged_approach",
+                                    rejected_goal=detail, waypoint_m=aim.tolist())
+                else:
+                    key = (detail.get("reason"), detail.get("phase"),
+                           detail.get("link"), detail.get("obstacle"))
+                    if key not in failures:
+                        failures[key] = detail
+                        attempts.record(flap, side, "outer_route", "rejected",
+                                        entry_inset_mm=inset * 1000, yaw=cross,
+                                        roll_deg=sign * roll, rejected_goal=detail)
+                    continue
             attempts.record(flap, side, "outer_route", "selected",
                             entry_inset_mm=inset * 1000, entry_height_mm=entry_height * 1000,
                             center_xy_m=center[:2].tolist(), sweep_radius_mm=radius*1000,
@@ -323,10 +347,16 @@ def steep_inner_route(robot, side, flap, sign, hinge, panels, before, attempt,
                       *, inward_travel=False):
     current, measured = robot.pose(side)
     failures = []
-    for yaw, pitch, roll, yoff, radius in (
+    entries = (
         (75., -85., -70., -.060, .138), (105., -85., -70., .0, .136),
         (75., -85., -70., .055, .141), (105., -85., -70., -.060, .141),
         (75., -72., -70., .0, .153), (105., -72., -70., -.06, .153),
+    )
+    # Turn the nearly vertical tool lower and farther forward before entering
+    # the carton. A high wrist turn can bring the elbow up into the head.
+    heights = (.085, .105, .125, .065) if side == "r" else (.125, .085, .105, .065)
+    for yaw, pitch, roll, yoff, radius, height in (
+        (*entry, height) for height in heights for entry in entries
     ):
         yoff += attempt * .015
         yaw_rad = np.deg2rad(yaw)
@@ -337,7 +367,7 @@ def steep_inner_route(robot, side, flap, sign, hinge, panels, before, attempt,
         # before lowering. A finger brushing the top can follow it down.
         reach, dip = (.196, .027) if inward_travel else (.183, .026)
         edge = hinge + [sign * reach, yoff, .035]
-        hover = edge + [0., 0., .125]
+        hover = edge + [0., 0., height]
         under_edge = edge.copy()
         under_edge[2] = hinge[2] - dip
         entry = hinge + [sign * radius, yoff, -dip]
@@ -1070,7 +1100,7 @@ def main(robot, carton, params, *, attempts=None) -> bool:
     for s in ("l", "r"):
         pos, r = robot.pose(s)
         rot[s] = r
-        p[s] = pos + [0, -0.07, 0.36]
+        p[s] = pos + [0, -0.07, 0.28]
     path("raise", p)
     # The workcell latches all non-arm and non-gripper joints at reset. Do not
     # issue a torso command here, even when legacy parameter files contain one.

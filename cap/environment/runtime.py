@@ -146,14 +146,15 @@ class Workcell:
             self.carton.before_step()
             self.physx.update_simulation(DT, self.tick * DT)
             self.robot.after_step(self.tick)
+            # Run the geometric audit independently of PhysX contact reporting,
+            # including reset ticks and the tick that triggers a safety stop.
+            panels = self.carton.panel_envelopes() if self.robot.check_reach else {}
+            self.robot.check_envelopes(panels, self.tick, self.phase, external=self.robot.check_reach)
             if self.robot.safety_stop:
                 self.phase = "safety.robot_collision"
                 self.emit(self.snapshot())
-                raise RuntimeError(f"Inter-arm safety stop at physics tick {self.tick}")
+                raise RuntimeError(f"Robot self-collision safety stop at physics tick {self.tick}")
             self.carton.after_step(self.tick)
-            if self.robot.check_reach:
-                # PhysX transforms are used solely in independent acceptance telemetry.
-                self.robot.check_envelopes(self.carton.panel_envelopes(), self.tick, self.phase)
             if getattr(self, "gui", False) and self.tick % 8 == 0:
                 self.physx.update_transformations(True, True, False)
                 self.app.update()

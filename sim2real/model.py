@@ -68,9 +68,12 @@ if sys.version_info < (3, 10):
 from cap.robot.profiles import get_profile
 from cap.robot.interface import RobotParameters, ReachabilityError
 from cap.robot.clearance import (
+    body_boxes_at,
+    check_arm_body_sample,
     preflight_margins,
     flap_panel_box,
     oriented_box_gaps,
+    sweep_sample_count,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -144,6 +147,7 @@ class Kinematics:
     def __init__(self, config=None, *, live=False, pulse=lambda: None):
         self.data = d = json.loads((DATA / "f1_link_bounds.json").read_text(encoding="utf8"))
         self.profile = profile = get_profile("f1")
+        self._live_joint_convention = live
         self.pulse = pulse
         self.check_reach = True
         self.reach_failure = None
@@ -152,8 +156,8 @@ class Kinematics:
         self.q = np.array(d["ready"])
         self.movable = np.array([profile.is_movable_joint(n) for n in self.names])
         self.tips = profile.wrist_to_tip_m
-        self.tool_rotation = Rotation.from_matrix(profile.tool_rotation_in_wrist)
-        self.tool_offsets = {s: self.tool_rotation.inv().apply(v) for s, v in self.tips.items()}
+        self.tool_rotations = {s: Rotation.from_matrix(profile.tool_rotation_for(s)) for s in "lr"}
+        self.tool_offsets = {s: self.tool_rotations[s].inv().apply(v) for s, v in self.tips.items()}
         self.axes, self.pivots = d["axes"], d["pivots"]
         self.arm, self.arm_links, self.wrist, self.grip = {}, {}, {}, {}
         for s in "lr":
@@ -170,6 +174,18 @@ class Kinematics:
 
         self.bounds_local = bounds("bounds_local")
         self.perception_bounds = bounds("perception_bounds")
+        def collision_bounds(key):
+            return {self.links.index(name): tuple(
+                tuple(np.asarray(box[field]) for field in ("center", "rotation", "half_extent"))
+                for box in boxes
+            ) for name, boxes in d[key].items()}
+
+        self.body_bounds_local = collision_bounds("body_bounds_local")
+        if {self.links[i] for i in self.body_bounds_local} != set(profile.body_collision_links):
+            raise ValueError("incomplete F1 body collision bounds")
+        arm_bounds = collision_bounds("arm_body_bounds_local")
+        self.arm_body_bounds = {side: {i: boxes for i, boxes in arm_bounds.items()
+                                      if profile.side_of_link(self.links[i]) == side} for side in "lr"}
         self.T_workcell_from_base = mount(d, config or {})
         urdf = DATA / ("f1.urdf" if live else "huaqin_20260924.urdf")
         expected = CONTROLLER if live else d
@@ -199,8 +215,8 @@ class Kinematics:
             frames[child] = T
         return frames
 
-    def transforms(self, q):
-        frames = self.fk(q)
+    def transforms(self, q, *, collision=False):
+        frames = self.fk(q, camera=collision and self._live_joint_convention)
         ts = np.stack([frames[n] for n in self.links])
         return np.c_[ts[:, :3, 3], Rotation.from_matrix(ts[:, :3, :3]).as_quat()]
 
@@ -210,7 +226,7 @@ class Kinematics:
     def pose(self, side):
         tf = self.transforms(self.joint_positions())[self.wrist[side]]
         rot = Rotation.from_quat(tf[3:])
-        return tf[:3] + rot.apply(self.tips[side]), self._tool_orientation(rot)
+        return tf[:3] + rot.apply(self.tips[side]), self._tool_orientation(side, rot)
 
     def wait(self, ticks, phase=""):
         self.pulse()
@@ -229,8 +245,9 @@ class Kinematics:
             gripper_unit=self.profile.gripper_unit,
         )
 
-    def _tool_orientation(self, wrist):
-        return wrist if self.tool_rotation.magnitude() == 0 else wrist * self.tool_rotation
+    def _tool_orientation(self, side, wrist):
+        rotation = self.tool_rotations[side]
+        return wrist if rotation.magnitude() == 0 else wrist * rotation
 
     def _state_at(self, side, q, base_q, base_transforms):
         """Forward the arm's measured link frames to a planned joint state."""
@@ -277,11 +294,11 @@ class Kinematics:
             axes,
             pivots,
             tip,
-            self._tool_orientation(wrist_rotation),
+            self._tool_orientation(side, wrist_rotation),
         )
 
     def _arm_solution(
-        self, phase, side, goal, q, transforms, preflight=False, state=None, diagnostics=None
+        self, phase, side, goal, q, transforms, preflight=False, state=None, diagnostics=None, preference=None
     ):
         point, orient, jaw = goal
         arm = self.arm[side]
@@ -289,6 +306,7 @@ class Kinematics:
         # F1 places an individual blade in a narrow gap. Use a smaller
         # continuity penalty and validate the resulting placement more tightly.
         continuity = 0.002 if f1 else 0.015
+        anchor = q[arm] if preference is None else preference
         position_tolerance = 0.012 if f1 else 0.035
         rotation_tolerance = 10.0 if f1 else 25.0
         if state is None:
@@ -321,7 +339,7 @@ class Kinematics:
             return np.r_[
                 p - point,
                 0.13 * (r * orient.inv()).as_rotvec(),
-                continuity * (angles - q[arm]),
+                continuity * (angles - anchor),
                 limit_cost,
             ]
 
@@ -364,7 +382,7 @@ class Kinematics:
             lo, hi = lo + margin, hi - margin
         result = least_squares(
             residual,
-            np.clip(q[arm], lo, hi),
+            np.clip(anchor, lo, hi),
             bounds=(lo, hi),
             jac=jacobian if f1 else "2-point",
             max_nfev=55,
@@ -483,6 +501,28 @@ class Kinematics:
             )
         return boxes
 
+    def body_boxes(self, transforms):
+        return body_boxes_at(self.links, transforms, self.body_bounds_local)
+
+    def planned_arm_body_boxes(self, side, q, base_q, transforms):
+        points, rotations, *_ = self._state_at(side, q, base_q, transforms)
+        frames = transforms.copy()
+        wrist = self.wrist[side]
+        wrist_delta = rotations[wrist] * Rotation.from_quat(transforms[wrist, 3:]).inv()
+        jaw_delta = q[self.grip[side]] - base_q[self.grip[side]]
+        for i in self.arm_body_bounds[side]:
+            if i in points:
+                frames[i, :3], frames[i, 3:] = points[i], rotations[i].as_quat()
+                continue
+            rotation = wrist_delta * Rotation.from_quat(transforms[i, 3:])
+            origin = points[wrist] + wrist_delta.apply(transforms[i, :3] - transforms[wrist, :3])
+            name = self.links[i]
+            if self.profile.is_valid_flap_contact_link(name):
+                axis = np.asarray(MAPPING["joints"][name.replace("_Link", "_Joint")]["axis"])
+                origin += rotation.apply(jaw_delta * axis)
+            frames[i, :3], frames[i, 3:] = origin, rotation.as_quat()
+        return body_boxes_at(self.links, frames, self.arm_body_bounds[side])
+
     def _sweep(
         self,
         phase,
@@ -494,11 +534,16 @@ class Kinematics:
         base_q,
         base_transforms,
         evidence,
+        *,
+        dest_jaw=None,
     ):
         arm = self.arm[side]
         min_clearance = float("inf")
-        delta = solution - q[arm]
-        samples = max(1, int(np.ceil(np.max(np.abs(delta)) / np.deg2rad(1.0))))
+        delta = np.zeros_like(q)
+        delta[arm] = solution - q[arm]
+        grip = self.grip[side]
+        delta[grip] = 0.0 if dest_jaw is None else dest_jaw - q[grip]
+        samples = sweep_sample_count(self.profile, delta, arm, [grip])
         other = "r" if side == "l" else "l"
         stationary = self._planned_boxes(other, q, base_q, base_transforms)
         panel_boxes = {
@@ -518,10 +563,18 @@ class Kinematics:
         extents[len(panel_boxes) :] += preflight_margins(
             self.profile, other, stationary, camera_margin, stationary=True
         )
+        body = self.body_boxes(base_transforms)
+        body_evidence = dict(evidence, current_arm_joint_positions_rad=q[arm].tolist(),
+                             candidate_arm_joint_solution_rad=solution.tolist(),
+                             left_arm_joint_positions_rad=q[self.arm["l"]].tolist(),
+                             right_arm_joint_positions_rad=q[self.arm["r"]].tolist())
         for fraction in np.linspace(0.0, 1.0, samples + 1):
             self.pulse()
-            sample_q = q.copy()
-            sample_q[arm] += fraction * delta
+            sample_q = q + fraction * delta
+            check_arm_body_sample(
+                self.profile, self.planned_arm_body_boxes(side, sample_q, base_q, base_transforms),
+                body, camera_margin, phase=phase, side=side, fraction=fraction, evidence=body_evidence,
+            )
             moving = self._planned_boxes(side, sample_q, base_q, base_transforms)
             local_centers, local_rotations, local_extents = map(np.asarray, zip(*moving.values()))
             local_extents += preflight_margins(self.profile, side, moving, camera_margin)

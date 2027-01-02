@@ -12,6 +12,7 @@ from scipy.spatial.transform import Rotation
 from ..environment.feedback import FLAPS, VisualCartonFeedback
 from .clearance import split_panel_interval
 from .interface import CheckedRobotActions, ReachabilityError
+from .profiles import get_profile
 
 if TYPE_CHECKING:
     from .attempts import Attempts
@@ -213,13 +214,14 @@ def blade_calibration():
 
 
 def blade_offset(side, blade, stroke=0.):
-    """Vector from the tool datum to the requested physical blade, in link7."""
+    """Vector from the closed datum to the physical blade, in tool axes."""
     calibration = blade_calibration()[side.upper()]
     closed, opened = (calibration[k] for k in ("closed", "open"))
     a = np.array(closed["individual_tip_centers_m"][blade])
     b = np.array(opened["individual_tip_centers_m"][blade])
     fraction = stroke / ((opened["contact_gap_mm"] - closed["contact_gap_mm"]) / 2000)
-    return a + fraction * (b - a) - closed["wrist_to_tip_m"]
+    delta = a + fraction * (b - a) - closed["wrist_to_tip_m"]
+    return np.asarray(get_profile("f1").tool_rotation_for(side)).T @ delta
 
 
 def blade_goal(side, blade, point, wrist, jaw=0., offset=(0., 0., 0.)):
@@ -292,7 +294,7 @@ class Opening:
         return self.robot.preflight_sequence(
             [(name, side, goal, ticks) for name, goal, ticks in route], obstacles)
 
-    def select(self, flap, side, routes, panels, *, split_panel=None, prefer_clearance=0.):
+    def select(self, flap, side, routes, panels, *, split_panel=None, prefer_clearance=0., rejections=None):
         rejected = {}
         best = None
         for label, route, intervals in routes:
@@ -300,6 +302,8 @@ class Opening:
                 plan, quality = self.check(side, route, panels, intervals, split_panel=split_panel)
             except ReachabilityError as exc:
                 details = exc.details or {}
+                if rejections is not None:
+                    rejections.append(details)
                 key = tuple(details.get(k) for k in ("phase", "reason", "link", "obstacle"))
                 if key not in rejected:
                     rejected[key] = details
@@ -669,7 +673,7 @@ class Opening:
                              before_deg=observed, after_deg=angle)
         return finished
 
-    def follow_sweep(self, side, flap, plan, intervals):
+    def follow_sweep(self, side, flap, plan, intervals, *, release_angle=None):
         """Check engagement at intervals before the blade outruns a returning leaf."""
         last_checked = 30.
         previous = None
@@ -688,6 +692,8 @@ class Opening:
                                  "visible" if angle is not None else "unknown",
                                  angle_deg=angle, expected_range_deg=(low, high))
             if lost:
+                return angle
+            if release_angle is not None and angle is not None and angle >= release_angle:
                 return angle
             if angle is not None:
                 previous = angle
@@ -715,6 +721,8 @@ class Opening:
             away = sign*tangent
         else:
             away = np.cross(tangent, UP)*sign
+        low = angle-12. if angle >= 100. else angle-24.
+
         def routes():
             steps = (distance*away + .012*UP, distance*away + .036*UP,
                      .75*distance*away - .037*normal + .026*UP,
@@ -727,18 +735,29 @@ class Opening:
                 # A short first motion avoids committing to an extrapolated
                 # panel angle for the entire withdrawal.
                 ticks = 52
-                low = angle-12. if angle >= 100. else angle-24.
                 yield (tuple(step), [(flap+".release", (tip+step, wrist, jaw), ticks)],
                        [{flap: (low, angle+5.)}])
         plan, _ = self.select(flap, side, routes(), panels)
+        if plan is None and side == "r" and flap == FLAPS[1]:
+            # Bound the complete interval on the adjacent inner leaf as
+            # tightly as during entry. The housing passes its hinge again.
+            panels = [box for panel in panels for box in (
+                split_panel_interval(panel, max_step_deg=.5) if panel["name"] == FLAPS[3] else [panel])]
         if plan is None:
             plan, _ = self.select(flap, side, routes(), panels, split_panel=flap)
+        if plan is None and side == "l" and flap == FLAPS[1]:
+            # The backoff starts close to the rear panel. Check its full
+            # return range in finer sectors before choosing a retreat.
+            leaf = next(p for p in panels if p["name"] == flap)
+            fine_panels = [p for p in panels if p is not leaf]
+            fine_panels.extend(split_panel_interval(dict(leaf, angle=(low, angle+5.)), max_step_deg=.25))
+            plan, _ = self.select(flap, side, ((key, route, None) for key, route, _ in routes()), fine_panels)
         if plan is None:
             return False
         self.robot.execute_planned(plan)
         return True
 
-    def release(self, side, flap, sweep, intervals):
+    def release(self, side, flap, sweep, intervals, *, early_recatch=False):
         """Withdraw along the flap edge and use the blocking release test."""
         sign = -1 if side == "l" else 1
         outer = flap in FLAPS[:2]
@@ -752,6 +771,12 @@ class Opening:
                     return
                 targets = [tip + [sign*dx, 0., dz]
                            for dx, dz in ((.082,.005), (.070,.025), (.055,.055), (.010,.105))]
+            elif label.endswith(".release") and side == "r":
+                # The outboard inner sweep can finish at the wrist limits.
+                # Clear the leaf diagonally if the full vertical lift is out of reach.
+                targets.extend(tip + [dx, dy, dz] for dx, dy, dz in (
+                    (.025, 0., .065), (.055, 0., .045), (.040, .032, .045), (.082, 0., .020),
+                ))
             error = None
             for target in targets:
                 # At the compact wall exit a single box around the entire
@@ -881,10 +906,10 @@ class Opening:
             if error is not None:
                 raise error
 
-        early_inner = flap == FLAPS[3] and side == "r"
+        early_inner = early_recatch or (flap == FLAPS[3] and side == "r")
         def recatch_with_retry(predicted):
             recatch(predicted)
-            # A spring-loaded right inner flap may brush the blade and keep
+            # A spring-loaded inner flap may brush the blade and keep
             # falling. Replan once from a fresh angle while it is still high
             # enough to reach safely from the cavity.
             if early_inner:
@@ -1004,7 +1029,7 @@ class Opening:
             self.attempts.support[receiver] = flap
         return ok
 
-    def park(self, side, start_leaf=None, leaf_range=(-28., 8.)):
+    def park(self, side, start_leaf=None, leaf_range=(-28., 8.), *, releasing_press=False):
         """Withdraw a free wrist before bringing the other wrist into the cavity."""
         p, wrist = self.robot.pose(side)
         ready_p, ready_wrist = self.ready[side]
@@ -1015,8 +1040,15 @@ class Opening:
         sign = -1. if side == "l" else 1.
         panels = self.panels()
         angle = self.carton.shallow_inner_angle(start_leaf) if start_leaf in FLAPS[2:] else None
+        # A deliberately pressed leaf can spring partway back under the
+        # pad as the opposite arm lifts. Keep the pressing jaw fixed until
+        # it has lifted clear, even if the remaining depression is shallow.
+        pressed = angle is not None and (angle < -17. or (releasing_press and angle < 0.))
+        first_band = ((min(leaf_range[0], angle - 3.), max(leaf_range[1], angle + 6.))
+                      if pressed and releasing_press else None)
+
         def routes():
-            if angle is not None and angle < -17.:
+            if pressed:
                 jaw = self.current_jaw(side)
                 for dx, dy, rise in ((.010, 0., .020), (0., 0., .025),
                                      (.020, -.020, .030), (.020, .020, .030)):
@@ -1026,7 +1058,7 @@ class Opening:
                              ("transfer.lift_press", (above, wrist, jaw), 65),
                              ("transfer.park", (high, ready_wrist, 0.), 180)]
                     yield (dx, dy, rise), route, [
-                        {start_leaf: (angle-3., angle+6.)},
+                        {start_leaf: first_band or (angle-3., angle+6.)},
                         {start_leaf: leaf_range},
                         {start_leaf: leaf_range},
                     ]
@@ -1040,19 +1072,42 @@ class Opening:
                              ("transfer.lift_press", (above, wrist, jaw), 92),
                              ("transfer.park", (high, ready_wrist, 0.), 180)]
                     yield ("slide", dy), route, [
-                        {start_leaf: (angle-3., angle+4.)},
+                        {start_leaf: first_band or (angle-3., angle+4.)},
                         {start_leaf: leaf_range},
                         {start_leaf: leaf_range},
                     ]
-            for lateral, rise in ((.04, .07), (.075, .04), (.02, .10), (0., .14)):
+            # A returning rear flap can obstruct the wrist turn on the
+            # way to ready. Try a wider withdrawal before giving up.
+            for lateral, rise in ((.04, .07), (.075, .04), (.02, .10), (0., .14), (.09, .05)):
                 stage = p + [sign*lateral, 0., rise]
                 route = [("transfer.withdraw", (stage, wrist, 0.), 108),
                          ("transfer.park", (high, ready_wrist, 0.), 200)]
                 bands = None if start_leaf is None else [{start_leaf: leaf_range}]*len(route)
                 yield (lateral, rise), route, bands
+
+        def outboard_routes():
+            jaw = self.current_jaw(side)
+            for lateral, forward, rise in ((.12, .140, .025), (.14, .075, .060), (.12, .040, .075)):
+                stage = p + [sign * .010, 0., .020]
+                above = stage + [sign * .021, 0., .065]
+                outside = above + [sign * lateral, forward, rise]
+                route = [("transfer.clear_press", (stage, wrist, jaw), 24),
+                         ("transfer.lift_press", (above, wrist, jaw), 65),
+                         ("transfer.park_outboard", (outside, wrist, 0.), 160)]
+                yield ("outboard", lateral, forward, rise), route, [
+                    {start_leaf: first_band or (angle - 3., angle + 6.)},
+                    {start_leaf: leaf_range},
+                    {start_leaf: leaf_range},
+                ]
+
         plan, _ = self.select(start_leaf or "transfer", side, routes(), panels)
         if plan is None and start_leaf is not None:
             plan, _ = self.select(start_leaf, side, routes(), panels, split_panel=start_leaf)
+        if plan is None and pressed:
+            # Once clear of the depressed leaf, park outside the carton in
+            # the measured wrist orientation. Turning into the ready pose
+            # can swing the elbow toward the head from this low posture.
+            plan, _ = self.select(start_leaf, side, outboard_routes(), panels, split_panel=start_leaf)
         if plan is None:
             return False
         self.robot.execute_planned(plan)
@@ -1131,6 +1186,14 @@ class Opening:
             progress = np.interp(angle, (0., 63., 158.), (0., 1., 2.))
             delta = min(progress, 1.)*np.array(middle) + max(0., progress-1.)*np.array(final)
             wr = Rotation.from_rotvec(delta)*wrist
+            if compact_entry and side == "l":
+                # Pitch around the U contact during pickup so the folded
+                # elbow stays clear of the head at the seam.
+                tilt = np.interp(angle, (0., 30., 113., 158.), (0., 8., 8., 0.))
+                wr = Rotation.from_euler("y", tilt, degrees=True) * wr
+                roll = np.interp(angle, (0., 4., 10., 19., 30., 75., 151.),
+                                 (0., -1.5, -3., -4.5, -6., -6., 0.))
+                wr = Rotation.from_euler("x", roll, degrees=True) * wr
             r = np.interp(angle, (0., 158.), radii)*depth
             y = np.interp(angle, (0., 158.), lateral)*width
             n = np.interp(angle, (0., 25., 85., 158.), (-dip, .001, .009, .005))
@@ -1300,7 +1363,9 @@ class Opening:
                         # rolled through the first 25 degrees of lift.
                         excess = self.carton.dimensions[1] - self.carton.dimensions[0]
                         extra = ((.018, (.009, 0.), min(.005, excess)),) if excess > .002 else ()
-                        for seating, slide, bite in (*extra, (.018, (.009, 0.), 0.),
+                        for seating, slide, bite in (*extra, (.018, (.009, 0.), .006),
+                                                     (.018, (.009, 0.), .009),
+                                                     (.018, (.009, 0.), 0.),
                                                      (.014, (.009, 0.), .005),
                                                      (.014, (.009, -.020), 0.),
                                                      (.014, (.009, 0.), 0.),
@@ -1345,6 +1410,18 @@ class Opening:
                             yield (configuration, bite), path, bounds
                     variant, path, bounds = self.articulated_inner_route(
                         side, flap, configuration, before, crest=crest)
+                    if configuration in RIGHT_CAVITY_SWEEPS and not compact_inner:
+                        # Clear the released rear flap before turning the housing
+                        # into the cavity. Check the entire intervening sweep.
+                        current, wrist = self.robot.pose(side)
+                        _, hinge_y, rim_z = self.carton.hinge_position(flap)
+                        if current[1] > hinge_y and current[2] < rim_z + .12:
+                            stage = (current + [.045, 0., .092], wrist, self.current_jaw(side))
+                            for inset in (.007, .005, .009):
+                                _, arc, bands = self.articulated_inner_route(
+                                    side, flap, configuration, before, sweep_inset=inset)
+                                yield ((configuration, "lift", inset, 0., 0.),
+                                       [(flap+".stage", stage, 130), *arc], [{}, *bands])
                     if configuration in COMPACT_RIGHT_INNER_SWEEPS:
                         # If the left wrist is holding a leaf, the direct
                         # approach can pass through its forearm. Step out
@@ -1563,7 +1640,7 @@ class Opening:
                           else p for p in panels]
         return False
 
-    def press(self, side, flap, *, press_inset=0.):
+    def press(self, side, flap, *, press_inset=0., preferred_edge_drop=MIN_PRESSED_EDGE_DROP):
         """Make room for the other blade by depressing the visible inner leaf."""
         hinge = self.carton.hinge_position(flap)
         inward, tangent = panel_axes(flap)
@@ -1573,11 +1650,20 @@ class Opening:
             return None
         panels = self.panels()
         def routes():
-            for config in (HINGE_PRESS + (SEAM_PRESS["r"],) if side == "r" else ()):
+            presses = HINGE_PRESS + (SEAM_PRESS["r"],) if side == "r" else ()
+            if side == "r" and depth < .105:
+                # Cant the wrist for joint 6 on entry, then roll around
+                # the original U contact while following the short hinge.
+                presses = HINGE_PRESS[:1] + (SEAM_PRESS["r"],) + HINGE_PRESS[1:]
+            for config in presses:
                 entry, change, radius, lateral, edge, jaw, load, rise = config
                 wrist = Rotation.from_rotvec(entry)
                 def position(angle, lift=0.):
-                    rot = Rotation.from_rotvec(np.clip(-angle/25., 0., 1.)*np.array(change))*wrist
+                    progress = np.clip(-angle/25., 0., 1.)
+                    delta = progress*np.array(change)
+                    if depth < .105 and config == HINGE_PRESS[0]:
+                        delta = [np.interp(progress, (0., 1.), (np.deg2rad(25.), .20)), .50*progress, 0.]
+                    rot = Rotation.from_rotvec(delta)*wrist
                     point = (leaf_point(hinge, inward, angle, radius*depth+press_inset, load)
                              + lateral*width*tangent + lift*UP)
                     return blade_goal(side, "U", point, rot, jaw, (0., 0., edge))
@@ -1617,8 +1703,9 @@ class Opening:
                     route.append((flap+".press.depress", goal(a, -.004), 80))
                     intervals.append({flap: (a-6., min(6., a+10.))})
                 yield (yaw, pitch, roll, lateral, edge), route, intervals
-        plan, _ = self.select(flap, side, routes(), panels)
-        if plan is None:
+        split = flap if side == "r" and depth < .105 else None
+        plan, _ = self.select(flap, side, routes(), panels, split_panel=split)
+        if plan is None and split is None:
             plan, _ = self.select(flap, side, routes(), panels, split_panel=flap)
         if plan is None:
             return None
@@ -1632,6 +1719,7 @@ class Opening:
             if angle is not None and angle < -18. and before-angle > 15.:
                 break
             if (self.has_press_clearance(angle) and previous is not None
+                    and -depth*np.sin(np.deg2rad(angle)) >= preferred_edge_drop
                     and abs(angle-previous) < 1.5):
                 # The flap has stopped lowering. Keep the clearance already
                 # opened at the seam instead of loading the packing further.
@@ -1720,7 +1808,10 @@ def main(robot: CheckedRobotActions, carton: VisualCartonFeedback, params, *,
                                                    ("l", "r", FLAPS[2], FLAPS[3])):
             if press_side in attempts.support or lift_side in attempts.support:
                 continue
-            opened = opening.open_pressed_pair(press_side, lift_side, leaf, target, park_lifter=seam >= .020)
+            # On a compact carton the supporting wrist occupies the opposite
+            # gripper's entry corridor even with a narrow seam.
+            opened = opening.open_pressed_pair(
+                press_side, lift_side, leaf, target, park_lifter=compact or seam >= .020)
             if opened is not None:
                 return opened
         # Entry clearance is estimated from the observed panel dimensions.
