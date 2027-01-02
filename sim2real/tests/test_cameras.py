@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -8,12 +9,13 @@ import pytest
 from sim2real.rpc_client import RPCClient
 from sim2real.wire import decode_images, decode_snapshot
 from sim2real.perception import Cameras
-from sim2real.policy import ShadowCarton, policy_f1_free
+from sim2real.policy import Shadow, ShadowCarton, policy_f1_free
 from cap.robot.attempts import Attempts
+from cap.robot.clearance import world_boxes
 from cap.robot.flap_vision import FLAPS, VisualCarton
 from cap.robot.carton_seg import CartonSegmenter
 from .conftest import serve
-from .packets import images, snapshot, H, W
+from .packets import calibration, images, snapshot, H, W
 
 
 def test_split_wire(site):
@@ -80,6 +82,58 @@ def test_segmentation_and_live_refresh(site, robot, inference):
     np.testing.assert_allclose(visual.dimensions, [0.4, 0.3, 0.3], atol=0.01)
     visual.refresh_pose()
     assert sum(p == "observations/snapshot" for _, p, _ in site.log) == 2
+
+
+def test_capture_masks_head_in_camera_joint_convention(site, robot, inference, monkeypatch):
+    site.model.q[site.model.names.index("head_joint_3")] = 0.2
+    site.cal = calibration(site.model, site.cfg)
+    robot.verify()
+    head = robot.links.index("Head_link")
+    # The bundled mask covers the arms and grippers. Add a head box to expose sign drift.
+    bounds = {**robot.perception_bounds, head: (np.zeros(3), np.full(3, 0.01))}
+    monkeypatch.setattr(robot, "perception_bounds", bounds)
+    camera = Cameras(robot)
+    extract = Mock(wraps=camera.seg.extract)
+    monkeypatch.setattr(camera.seg, "extract", extract)
+
+    camera.capture()
+
+    q = site.model.q
+    expected = world_boxes(robot.transforms(q, collision=True), bounds)[head]
+    unsigned = world_boxes(robot.transforms(q), bounds)[head]
+    np.testing.assert_allclose(expected[1], robot.fk(q, camera=True)["Head_link"][:3, :3])
+    assert not np.allclose(expected[1], unsigned[1])
+    assert extract.call_count == 3
+    head_box_index = list(bounds).index(head)
+    for call in extract.call_args_list:
+        head_box = call.args[-2][head_box_index]
+        for actual, wanted in zip(head_box, expected):
+            np.testing.assert_allclose(actual, wanted)
+
+
+def test_shadow_left_edge_uses_empty_clouds(site, robot, inference, monkeypatch):
+    robot.verify()
+    visual = Cameras(robot).localize()
+    center = visual.center.copy()
+    live_clouds = Mock(wraps=visual.clouds)
+    monkeypatch.setattr(visual, "clouds", live_clouds)
+    replay = ShadowCarton(visual, {"reset": {"angles": dict.fromkeys(FLAPS, 0.0)}})
+    shadow = Shadow(robot, replay)
+    events = []
+    opening = policy_f1_free.StabilizedOpening(
+        shadow, replay, Attempts(shadow, replay, events.append)
+    )
+    log_start = len(site.log)
+
+    clouds = replay.clouds()
+    assert opening.left_edge_offset() == 0.0
+
+    live_clouds.assert_not_called()
+    assert not any(p == "observations/snapshot" for _, p, _ in site.log[log_start:])
+    assert set(clouds) == {"head", "left", "right"}
+    assert all(c.shape == (0, 3) and c.dtype == np.dtype(float) for c in clouds.values())
+    np.testing.assert_array_equal(visual.center, center)
+    assert events[-1]["result"] == "uncertain"
 
 
 def patch_points(visual, flap, degrees, *, edge=False):

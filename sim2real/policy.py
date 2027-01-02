@@ -31,6 +31,10 @@ class ShadowCarton:
 
     inner_edge_angle = angle
 
+    def clouds(self):
+        # The physical carton cannot supply point clouds for hypothetical motion.
+        return {view: np.empty((0, 3), dtype=float) for view in ("head", "left", "right")}
+
     def shallow_inner_angle(self, flap):
         angle = self.angle(flap)
         return angle if angle is not None and abs(angle) < 30 else None

@@ -52,6 +52,8 @@ Industrial PC                     v
 
 请保留仓库结构。适配器直接使用 [cap/robot](../cap/robot/) 的策略、视觉和 [分割模型](../cap/robot/models/carton_seg.onnx)，关节轴与夹爪行程来自 [asset/f1/joint_mapping.json](../asset/f1/joint_mapping.json)。URDF 只读取关节树和坐标变换，无需加载其中引用的 CAD 网格。随包 URDF 已统一为 LF 换行，启动时校验对应文件的 SHA-256。
 
+策略以 `e624539` 为基线。F1 腕部法兰滚转采用镜像配置（左侧 +90°，右侧 −90°）。适配器依据关节映射与 [f1_link_bounds.json](data/f1_link_bounds.json) 中的几何数据分别建立左右工具坐标系。碰撞检查使用 `body_bounds_local` 和 `arm_body_bounds_local` 检查机械臂与躯干、头部和底盘的间隙。
+
 ## 2. 操作电脑环境
 
 推荐用 Python 3.10 及以上版本建立独立环境。直接 HTTP 模式支持 Python 3.9，适配器在 3.9 上为上游策略延迟求值类型注解并补齐 `zip(strict=True)`。编写自己的入口时，先导入 `sim2real.robot` 或 `sim2real.policy`，再直接导入策略。
@@ -80,6 +82,8 @@ python -c "from f1_rpc_client import F1Client; print(F1Client)"
 ## 3. 工控机与网络前置检查
 
 由现场授权人员按对应版本的部署手册配置服务。适配器不启动服务、不上电、不初始化夹爪、不切换 TCP，也不自动执行机械臂复位。
+
+`huaqinF1-software` 上游 `0a95114` 保持单臂 `joint_target` 控制向后兼容。服务端 `/api/v1/coordination` 提供笛卡尔主从模式，与关节动作互斥。`sim2real` 仍要求站点策略允许关节模式，双臂同步移箱仍受第 6 节的联锁约束。
 
 1. **服务与状态**。机器人进程为 `f1-rpc-v2`，通常监听工控机回环 `8090`。核实后端确为目标硬件，记录 `service.instance_id`。真机执行要求 `control`、`CONTROL_READY`、控制可用、生命周期就绪、已上电、独立停机可用、命令空闲、停机门为 `OPEN`。启用 `--enable-manual-recovery`，确认 `control.control_epoch` 为有效整数。只读模式也必须能提供有效的限制与 TCP 信息。
 2. **站点策略**。双臂均须支持 `joint_target`，轴序为 SDK 0 至 6，控制器关节限制有效。左右臂与两个原生夹爪均须有匹配版本的 site policy。核对速度、步长、路径边界、工作空间、夹爪开度和最大开度变化。仅批准单臂无法完成双侧策略。两个夹爪均须初始化。工位同一时间只允许一个控制方。
@@ -143,6 +147,7 @@ python -m sim2real check --config sim2real/workcell.yaml
 - 查看 `capture` 的静止偏差和三路深度时间戳，以及 `geometry` 的点数、桌高和支持点数。桌面拟合至少需 300 个支持点，桌高须在 0.45 至 0.90 m 内。还要把结果与实测桌高对照，单凭通过范围检查不能确认标定正确。
 - 采集使用 `F1S1`，请求 `include_joints=false`。适配器先读关节，等待约 150 ms 后复读，采集快照后再读，检查时间戳推进与关节抖动。此方法不能证明两次采样之间始终静止。请避免人员遮挡或其他控制方移动机械臂。
 - 深度按有效掩码过滤，以米为单位，经 `T_color_from_depth` 投到彩色像素并保留最近的 Z 值。随后通过安装位 FK、`T_mount_from_color` 与光学坐标到 USD 坐标的旋转变换到工位。无法用五参数模型表达的彩色畸变须先在上游校正。
+- 自遮挡包围盒使用与相机 FK 和碰撞检查一致的 `head_joint_3` 符号约定。
 
 `check` 不做开箱规划。它与 `dry-run` 只发读取请求和只读快照 POST，不下发动作、停机或恢复。
 
@@ -155,7 +160,7 @@ python -m sim2real dry-run --config sim2real/workcell.yaml --policy stabilized -
 1. 摆好闭合纸箱，核对 `localized` 中的长宽高、中心和偏航角。位置单位为米，`localized.yaw` 为弧度，带 `_deg` 后缀的量为度。
 2. 影子模型从当前关节出发，采用现场限制和实测箱体几何。接触后的箱盖响应来自尺寸最接近的 F5、F4 或 F2S 阶段记录。若任一尺寸误差超过 30 mm，会输出 `shadow_warning`，此时只宜检查几何可达性。
 3. 复核 `shadow`、`shadow_warning` 和策略的 `preflight` 记录。预检质量依次为最大指尖位置误差、最大旋转误差、最小关节余量和最小安全间隙。`prefer_clearance` 优先选择达到期望间隙的路线，达不到时在可行路线中选间隙最大者。
-4. 影子动作不会移动真箱，箱体位姿保持在实测初值。移箱后的复测可能记录 `unverified`。检查全部日志是否含 `rpc_executable=false`，并按第 6 节处理。影子运行成功无法验证实际摩擦、夹持力、回弹、执行节拍或未建模物体的间隙。
+4. 影子动作不会移动真箱，箱体位姿保持在实测初值。初始观测完成后，策略的点云读取返回空点云，左侧箱盖边缘测量不会触发真机快照或修正箱体中心。移箱后的复测可能记录 `unverified`。检查全部日志是否含 `rpc_executable=false`，并按第 6 节处理。影子运行成功无法验证实际摩擦、夹持力、回弹、执行节拍或未建模物体的间隙。
 
 ### 第三步　有人值守的真机执行
 
@@ -166,8 +171,8 @@ python -m sim2real run --config sim2real/workcell.yaml --policy stabilized --spe
 ```
 
 - `run` 必须显式传入 `--execute-real`。`--step-confirm` 要求在交互终端中每次进入新阶段时输入 `GO`。其他输入将中止。确认覆盖策略阶段，同一阶段内可能有多个分步任务。停顿会改变纸板回弹和承载状态。
-- 每个单臂动作先调整该侧夹爪，再分步移动机械臂。服务端开度为 0 至 100%，关节目标为弧度。每个任务都须核对回执、轮询到 `SUCCEEDED`、检查执行分段证据并取得新的终点反馈，才能继续。
-- 每次 `POST /motion` 前重新检查 TCP、限制、关节漂移和实际扫掠路径。最新 `GET /state` 中的 `control_samples[part]` 必须匹配实例、控制代次、策略版本与基线。可用时间受 `valid_for_ms` 和 `150 ms - age_ms` 等共同限制，网络耗时也占用预算。若频繁超时，请检查采样链路和网络。
+- 每个单臂动作先按实测姿态检查夹爪开度变化的扫掠路径，通过后才下发夹爪动作，再分步移动机械臂。服务端开度为 0 至 100%，关节目标为弧度。每个任务都须核对回执、轮询到 `SUCCEEDED`、检查执行分段证据并取得新的终点反馈，才能继续。
+- 每次 `POST /motion` 前重新检查 TCP、限制、关节漂移和实际扫掠路径。策略提供 `table_z` 时，机械臂扫掠检查还会核对工位坐标中的桌面高度下限。最新 `GET /state` 中的 `control_samples[part]` 必须匹配实例、控制代次、策略版本与基线。可用时间受 `valid_for_ms` 和 `150 ms - age_ms` 等共同限制，网络耗时也占用预算。若频繁超时，请检查采样链路和网络。
 - 每次实时箱盖估角、探测重试及侧壁重定位都重新采集图像，拒绝重复快照 ID 和未推进的流时间戳。稳定策略可等待 24 个策略时钟周期后复测，再利用遮挡区旁的二维面片估角，单条边不足以确认抬起。策略等待按每秒 120 个周期换算，机械臂实际耗时由控制器和任务决定。
 
 ## 6. 同步双臂复位与箱位要求
@@ -246,7 +251,7 @@ pytest sim2real/tests
 python -m sim2real.tests.isolated
 ```
 
-用例覆盖 JSON、F1I1、F1S1、关节与夹爪映射、控制样本、超时不重发、双臂预检与真机拦截、图像刷新、模拟停机与恢复。常规测试保留投影、桌面拟合、运动学及策略接口，用合成数据代替真实相机和网络推理。
+用例覆盖 JSON、F1I1、F1S1、关节与夹爪映射、控制样本、超时不重发、双臂预检与真机拦截、图像刷新、自遮挡坐标变换、影子点云隔离、模拟停机与恢复。常规测试保留投影、桌面拟合、运动学及策略接口，用合成数据代替真实相机和网络推理。
 
 如需用真实 ONNX 模型回放，请另备 `data/replay/f5/replay.json` 中 `run` 对应的六个本地文件，即 `90-head.jpg`、`90-left.jpg`、`90-right.jpg` 和对应的 `90-head-depth.npy`、`90-left-depth.npy`、`90-right-depth.npy`。指定含这六个文件的目录。
 

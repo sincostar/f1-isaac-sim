@@ -158,7 +158,9 @@ class Cameras:
     def capture(self):
         packet, q = self._stationary_capture()
         frames = self.robot.fk(q, camera=True)
-        boxes = tuple(world_boxes(self.robot.transforms(q), self.robot.perception_bounds).values())
+        boxes = tuple(
+            world_boxes(self.robot.transforms(q, collision=True), self.robot.perception_bounds).values()
+        )
         clouds = {}
         for name, short in CAMERAS.items():
             self.robot.pulse()
